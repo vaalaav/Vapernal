@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { COUNTRIES, countryName } from "./countries";
+import { getCountries, countryName } from "./countries";
+import { useI18n } from "./i18n";
 import { IconChevronDown, IconGlobe, IconSearch } from "./icons";
 import { Flag } from "./ui";
 
 export function CountrySelect({
   value,
   onChange,
-  placeholder = "Не указана",
-  allowEmptyLabel = "Не указана",
+  placeholder,
+  allowEmptyLabel,
   restrictTo,
   compact,
 }: {
@@ -18,6 +19,9 @@ export function CountrySelect({
   restrictTo?: string[];
   compact?: boolean;
 }) {
+  const { lang, t } = useI18n();
+  const emptyLbl = allowEmptyLabel ?? t.notSpecified;
+  const ph = placeholder ?? t.notSpecified;
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [hi, setHi] = useState(0);
@@ -34,13 +38,14 @@ export function CountrySelect({
   }, [open]);
 
   const list = useMemo(() => {
-    const src = restrictTo ? COUNTRIES.filter((c) => restrictTo.includes(c.code)) : COUNTRIES;
+    const all = getCountries(lang);
+    const src = restrictTo ? all.filter((c) => restrictTo.includes(c.code)) : all;
     const s = q.trim().toLowerCase();
     const filtered = s
       ? src.filter((c) => c.name.toLowerCase().includes(s) || c.code.toLowerCase() === s)
       : src;
-    return [{ code: "", name: allowEmptyLabel }, ...filtered];
-  }, [q, restrictTo, allowEmptyLabel]);
+    return [{ code: "", name: emptyLbl }, ...filtered];
+  }, [q, restrictTo, emptyLbl, lang]);
 
   useEffect(() => setHi(0), [q, open]);
 
@@ -59,7 +64,7 @@ export function CountrySelect({
     <div className={`csel ${compact ? "csel-compact" : ""}`} ref={ref}>
       <button type="button" className="input csel-btn" onClick={() => setOpen(!open)}>
         {value ? <Flag code={value} size={14} /> : <IconGlobe size={15} className="dim" />}
-        <span className={value ? "" : "dim"}>{value ? countryName(value) : placeholder}</span>
+        <span className={value ? "" : "dim"}>{value ? countryName(value, lang) : ph}</span>
         <IconChevronDown size={14} className="csel-chev" />
       </button>
       {open && (
@@ -68,7 +73,7 @@ export function CountrySelect({
             <IconSearch size={14} />
             <input
               autoFocus
-              placeholder="Поиск страны…"
+              placeholder={t.searchCountry}
               value={q}
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => {
@@ -104,7 +109,7 @@ export function CountrySelect({
                 {c.code && <span className="csel-code">{c.code}</span>}
               </div>
             ))}
-            {list.length === 1 && <div className="csel-empty">Ничего не найдено</div>}
+            {list.length === 1 && <div className="csel-empty">{t.noCountries}</div>}
           </div>
         </div>
       )}

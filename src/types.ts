@@ -30,6 +30,21 @@ export interface ImportReport {
   total: number;
 }
 
+export interface SftpEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  is_symlink: boolean;
+  size: number;
+  modified: number | null;
+  permissions: string;
+}
+
+export interface TransferProgress {
+  transferred: number;
+  total: number;
+}
+
 export type SshEvent =
   | { event: "data"; data: string }
   | { event: "closed"; reason: string | null };

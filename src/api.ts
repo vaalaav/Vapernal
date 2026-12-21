@@ -1,5 +1,13 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
-import type { ImportReport, Server, ServerSummary, SshEvent, VaultStatus } from "./types";
+import type {
+  ImportReport,
+  Server,
+  ServerSummary,
+  SftpEntry,
+  SshEvent,
+  TransferProgress,
+  VaultStatus,
+} from "./types";
 
 export const api = {
   vaultStatus: () => invoke<VaultStatus>("vault_status"),
@@ -39,6 +47,38 @@ export const api = {
   sshResize: (sessionId: string, cols: number, rows: number) =>
     invoke<void>("ssh_resize", { sessionId, cols, rows }),
   sshDisconnect: (sessionId: string) => invoke<void>("ssh_disconnect", { sessionId }),
+
+  sftpConnect: (sessionId: string, serverId: string, password: string | null = null) =>
+    invoke<string>("sftp_connect", { sessionId, serverId, password }),
+  sftpDisconnect: (sessionId: string) => invoke<void>("sftp_disconnect", { sessionId }),
+  sftpList: (sessionId: string, path: string) =>
+    invoke<[string, SftpEntry[]]>("sftp_list", { sessionId, path }),
+  sftpMkdir: (sessionId: string, path: string) => invoke<void>("sftp_mkdir", { sessionId, path }),
+  sftpRename: (sessionId: string, oldPath: string, newPath: string) =>
+    invoke<void>("sftp_rename", { sessionId, oldPath, newPath }),
+  sftpDelete: (sessionId: string, path: string, isDir: boolean) =>
+    invoke<void>("sftp_delete", { sessionId, path, isDir }),
+  sftpDownload: (
+    sessionId: string,
+    remotePath: string,
+    localPath: string,
+    onProgress: Channel<TransferProgress>
+  ) => invoke<void>("sftp_download", { sessionId, remotePath, localPath, onProgress }),
+  sftpUpload: (
+    sessionId: string,
+    localPath: string,
+    remotePath: string,
+    onProgress: Channel<TransferProgress>
+  ) => invoke<void>("sftp_upload", { sessionId, localPath, remotePath, onProgress }),
+
+  localHome: () => invoke<string>("local_home"),
+  localDrives: () => invoke<string[]>("local_drives"),
+  localParent: (path: string) => invoke<string>("local_parent", { path }),
+  localList: (path: string) => invoke<[string, SftpEntry[]]>("local_list", { path }),
+  localMkdir: (path: string) => invoke<void>("local_mkdir", { path }),
+  localRename: (oldPath: string, newPath: string) =>
+    invoke<void>("local_rename", { oldPath, newPath }),
+  localDelete: (path: string, isDir: boolean) => invoke<void>("local_delete", { path, isDir }),
 };
 
 export function errMsg(e: unknown): string {

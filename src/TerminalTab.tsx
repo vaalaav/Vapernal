@@ -4,13 +4,15 @@ import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { api, b64ToBytes, errMsg } from "./api";
+import { useI18n } from "./i18n";
+import { useTheme } from "./theme";
 import { IconLock, IconRefresh, IconX } from "./icons";
 import type { SshEvent } from "./types";
 import type { TabInfo } from "./TitleBar";
 
 type Status = TabInfo["status"];
 
-const THEME = {
+const DARK_THEME = {
   background: "#0e1015",
   foreground: "#dfe3ec",
   cursor: "#8b7bff",
@@ -32,6 +34,30 @@ const THEME = {
   brightMagenta: "#cbb0ff",
   brightCyan: "#7ad8ff",
   brightWhite: "#ffffff",
+};
+
+const LIGHT_THEME = {
+  background: "#f8f9fc",
+  foreground: "#1d2433",
+  cursor: "#6c5ce7",
+  cursorAccent: "#ffffff",
+  selectionBackground: "#cfe0ff",
+  black: "#1d2433",
+  red: "#d63031",
+  green: "#0b875b",
+  yellow: "#b7791f",
+  blue: "#2563eb",
+  magenta: "#7c3aed",
+  cyan: "#0284c7",
+  white: "#e2e8f0",
+  brightBlack: "#64748b",
+  brightRed: "#ef4444",
+  brightGreen: "#10b981",
+  brightYellow: "#d97706",
+  brightBlue: "#3b82f6",
+  brightMagenta: "#8b5cf6",
+  brightCyan: "#06b6d4",
+  brightWhite: "#111827",
 };
 
 function computeSuggestions(history: string[], buf: string): string[] {
@@ -63,6 +89,12 @@ export function TerminalTab({
   onStatus: (s: Status) => void;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
+  const { theme } = useTheme();
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  const tRef = useRef(t);
+  tRef.current = t;
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -160,7 +192,7 @@ export function TerminalTab({
     setStatus("connecting");
     setError("");
     setNeedPw(false);
-    term.write(`\x1b[90mПодключение к ${title}…\x1b[0m\r\n`);
+    term.write(`\x1b[90m${tRef.current.connectingTo(title)}\x1b[0m\r\n`);
 
     const ch = new Channel<SshEvent>();
     ch.onmessage = (ev) => {
@@ -173,7 +205,7 @@ export function TerminalTab({
         syncSuggestions("");
         setStatus("closed");
         setError(ev.reason ?? "");
-        term.write(`\r\n\x1b[90m— соединение закрыто${ev.reason ? `: ${ev.reason}` : ""} —\x1b[0m\r\n`);
+        term.write(`\r\n\x1b[90m${tRef.current.connClosedMsg(ev.reason)}\x1b[0m\r\n`);
       }
     };
 
@@ -197,8 +229,8 @@ export function TerminalTab({
         setError("");
       } else if (m.startsWith("AUTH_FAILED")) {
         setNeedPw(true);
-        setError("Аутентификация не удалась. Проверьте пароль или ключ.");
-        term.write(`\x1b[31m✖ Аутентификация не удалась\x1b[0m\r\n`);
+        setError(tRef.current.authFailed);
+        term.write(`\x1b[31m${tRef.current.authFailedTerm}\x1b[0m\r\n`);
       } else {
         setError(m);
         term.write(`\x1b[31m✖ ${m}\x1b[0m\r\n`);
@@ -223,7 +255,7 @@ export function TerminalTab({
       cursorStyle: "bar",
       scrollback: 10000,
       allowProposedApi: true,
-      theme: THEME,
+      theme: themeRef.current === "light" ? LIGHT_THEME : DARK_THEME,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -363,6 +395,12 @@ export function TerminalTab({
   }, []);
 
   useEffect(() => {
+    if (termRef.current) {
+      termRef.current.options.theme = theme === "light" ? LIGHT_THEME : DARK_THEME;
+    }
+  }, [theme]);
+
+  useEffect(() => {
     if (active) {
       // Обновим историю при переключении вкладки (команды, введённые в других вкладках)
       api
@@ -415,7 +453,7 @@ export function TerminalTab({
                 <button
                   type="button"
                   className="sugg-del"
-                  title="Удалить из истории"
+                  title={t.delFromHistory}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -442,38 +480,38 @@ export function TerminalTab({
                 }}
               >
                 <div className="term-card-title">
-                  <IconLock size={16} /> Пароль для {title}
+                  <IconLock size={16} /> {t.pwFor(title)}
                 </div>
                 {error && <div className="form-error">{error}</div>}
                 <input
                   className="input mono"
                   type="password"
                   autoFocus
-                  placeholder="Пароль"
+                  placeholder={t.authPw}
                   value={pw}
                   onChange={(e) => setPw(e.target.value)}
                 />
                 <div className="term-card-actions">
                   <button type="button" className="btn btn-ghost" onClick={onClose}>
-                    Закрыть
+                    {t.close}
                   </button>
                   <button type="submit" className="btn btn-primary">
-                    Подключиться
+                    {t.connectBtn}
                   </button>
                 </div>
               </form>
             ) : (
               <>
                 <div className="term-card-title">
-                  {status === "error" ? "Не удалось подключиться" : "Соединение закрыто"}
+                  {status === "error" ? t.connFailedTitle : t.connClosedTitle}
                 </div>
                 {error && <div className="term-card-err">{error}</div>}
                 <div className="term-card-actions">
                   <button className="btn btn-ghost" onClick={onClose}>
-                    <IconX size={14} /> Закрыть вкладку
+                    <IconX size={14} /> {t.closeTab}
                   </button>
                   <button className="btn btn-primary" onClick={() => connect()} autoFocus>
-                    <IconRefresh size={14} /> Переподключиться
+                    <IconRefresh size={14} /> {t.reconnect}
                   </button>
                 </div>
               </>

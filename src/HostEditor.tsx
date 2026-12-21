@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, errMsg } from "./api";
 import { CountrySelect } from "./CountrySelect";
+import { useI18n } from "./i18n";
 import { IconEye, IconEyeOff, IconKey, IconTrash, IconX, IconShield } from "./icons";
 import { emptyServer, type Server } from "./types";
 import { Confirm, toast } from "./ui";
@@ -51,6 +52,7 @@ export function HostEditor({
   onSaved: (connect: boolean, id: string) => void;
   onDeleted: () => void;
 }) {
+  const { t } = useI18n();
   const [s, setS] = useState<Server>(emptyServer());
   const [loading, setLoading] = useState(!!serverId);
   const [showPw, setShowPw] = useState(false);
@@ -95,11 +97,11 @@ export function HostEditor({
 
   const loadKey = async () => {
     try {
-      const path = await openDialog({ multiple: false, directory: false, title: "Выберите приватный ключ" });
+      const path = await openDialog({ multiple: false, directory: false, title: t.choosePrivKey });
       if (!path || Array.isArray(path)) return;
       const text = await api.readTextFile(path as string);
       set("private_key", text);
-      toast("Ключ загружен", "success");
+      toast(t.keyLoaded, "success");
     } catch (e) {
       toast(errMsg(e), "error");
     }
@@ -109,10 +111,10 @@ export function HostEditor({
     setErr("");
     const parsed = parseAddress(s.host);
     const host = parsed?.host ?? "";
-    if (!host) return setErr("Укажите адрес сервера");
-    if (!s.username.trim()) return setErr("Укажите имя пользователя");
-    if (!s.port || s.port < 1 || s.port > 65535) return setErr("Некорректный порт");
-    if (s.auth_type === "key" && !s.private_key?.trim()) return setErr("Вставьте или загрузите приватный ключ");
+    if (!host) return setErr(t.errAddress);
+    if (!s.username.trim()) return setErr(t.errUser);
+    if (!s.port || s.port < 1 || s.port > 65535) return setErr(t.errPort);
+    if (s.auth_type === "key" && !s.private_key?.trim()) return setErr(t.errKey);
     setBusy(true);
     try {
       const tags = tagsText
@@ -128,7 +130,7 @@ export function HostEditor({
         expires_at: s.expires_at?.trim() ? s.expires_at.trim() : null,
         tags,
       });
-      toast(isEdit ? "Сервер сохранён" : "Сервер добавлен", "success");
+      toast(isEdit ? t.serverSaved : t.serverAdded, "success");
       onSaved(connect, saved.id);
     } catch (e) {
       setErr(errMsg(e));
@@ -141,7 +143,7 @@ export function HostEditor({
     if (!serverId) return;
     try {
       await api.serverDelete(serverId);
-      toast("Сервер удалён", "success");
+      toast(t.serverDeleted, "success");
       onDeleted();
     } catch (e) {
       toast(errMsg(e), "error");
@@ -152,7 +154,7 @@ export function HostEditor({
     if (!serverId) return;
     try {
       await api.knownHostForget(serverId);
-      toast("Отпечаток ключа сервера сброшен", "success");
+      toast(t.hostKeyReset, "success");
     } catch (e) {
       toast(errMsg(e), "error");
     }
@@ -168,14 +170,14 @@ export function HostEditor({
         }}
       >
         <div className="drawer-head">
-          <h2>{isEdit ? "Редактировать сервер" : "Новый сервер"}</h2>
-          <button className="icon-btn" onClick={onClose} title="Закрыть (Esc)">
+          <h2>{isEdit ? t.editServer : t.newServer}</h2>
+          <button className="icon-btn" onClick={onClose} title={t.closeEsc}>
             <IconX />
           </button>
         </div>
 
         {loading ? (
-          <div className="drawer-body center dim">Загрузка…</div>
+          <div className="drawer-body center dim">{t.loading}</div>
         ) : (
           <form
             className="drawer-body"
@@ -185,12 +187,12 @@ export function HostEditor({
             }}
           >
             <section className="fsec">
-              <div className="fsec-title">Основное</div>
+              <div className="fsec-title">{t.secBasic}</div>
               <label className="field">
-                <span>Название</span>
+                <span>{t.lblName}</span>
                 <input
                   className="input"
-                  placeholder={s.host || "Например: Прод-сервер"}
+                  placeholder={s.host || t.phName}
                   value={s.name}
                   onChange={(e) => set("name", e.target.value)}
                   autoFocus
@@ -198,17 +200,17 @@ export function HostEditor({
               </label>
               <div className="row">
                 <label className="field grow">
-                  <span>Адрес</span>
+                  <span>{t.lblAddress}</span>
                   <input
                     className="input mono"
-                    placeholder="IP или домен (можно user@host:port)"
+                    placeholder={t.phAddress}
                     value={s.host}
                     onChange={(e) => set("host", e.target.value)}
                     onBlur={onHostBlur}
                   />
                 </label>
                 <label className="field w-port">
-                  <span>Порт</span>
+                  <span>{t.lblPort}</span>
                   <input
                     className="input mono"
                     type="number"
@@ -222,14 +224,14 @@ export function HostEditor({
             </section>
 
             <section className="fsec">
-              <div className="fsec-title">Размещение</div>
+              <div className="fsec-title">{t.secLocation}</div>
               <div className="row">
                 <label className="field grow">
-                  <span>Хостинг-провайдер</span>
+                  <span>{t.lblProvider}</span>
                   <input
                     className="input"
                     list="vp-providers"
-                    placeholder="Ваш провайдер"
+                    placeholder={t.phProvider}
                     value={s.provider}
                     onChange={(e) => set("provider", e.target.value)}
                   />
@@ -240,22 +242,22 @@ export function HostEditor({
                   </datalist>
                 </label>
                 <div className="field grow">
-                  <span>Страна</span>
+                  <span>{t.lblCountry}</span>
                   <CountrySelect value={s.country} onChange={(c) => set("country", c)} />
                 </div>
               </div>
               <div className="row">
                 <label className="field grow">
-                  <span>Теги</span>
+                  <span>{t.lblTags}</span>
                   <input
                     className="input"
-                    placeholder="через запятую: web, prod, vpn"
+                    placeholder={t.phTags}
                     value={tagsText}
                     onChange={(e) => setTagsText(e.target.value)}
                   />
                 </label>
                 <label className="field w-date">
-                  <span>Дата окончания</span>
+                  <span>{t.lblExpires}</span>
                   <input
                     className="input"
                     type="date"
@@ -267,9 +269,9 @@ export function HostEditor({
             </section>
 
             <section className="fsec">
-              <div className="fsec-title">Аутентификация</div>
+              <div className="fsec-title">{t.secAuth}</div>
               <label className="field">
-                <span>Пользователь</span>
+                <span>{t.lblUser}</span>
                 <input
                   className="input mono"
                   value={s.username}
@@ -283,25 +285,25 @@ export function HostEditor({
                   className={s.auth_type === "password" ? "active" : ""}
                   onClick={() => set("auth_type", "password")}
                 >
-                  Пароль
+                  {t.authPw}
                 </button>
                 <button
                   type="button"
                   className={s.auth_type === "key" ? "active" : ""}
                   onClick={() => set("auth_type", "key")}
                 >
-                  SSH-ключ
+                  {t.authKey}
                 </button>
               </div>
 
               {s.auth_type === "password" ? (
                 <label className="field">
-                  <span>Пароль</span>
+                  <span>{t.lblPw}</span>
                   <div className="input-wrap">
                     <input
                       className="input mono"
                       type={showPw ? "text" : "password"}
-                      placeholder="Оставьте пустым, чтобы вводить при подключении"
+                      placeholder={t.phPw}
                       value={s.password ?? ""}
                       onChange={(e) => set("password", e.target.value)}
                     />
@@ -314,9 +316,9 @@ export function HostEditor({
                 <>
                   <div className="field">
                     <span className="field-row">
-                      Приватный ключ
+                      {t.lblPrivKey}
                       <button type="button" className="link-btn" onClick={loadKey}>
-                        <IconKey size={13} /> Загрузить из файла
+                        <IconKey size={13} /> {t.loadFromFile}
                       </button>
                     </span>
                     <textarea
@@ -329,7 +331,7 @@ export function HostEditor({
                     />
                   </div>
                   <label className="field">
-                    <span>Пароль ключа (если есть)</span>
+                    <span>{t.lblKeyPass}</span>
                     <input
                       className="input mono"
                       type="password"
@@ -342,11 +344,11 @@ export function HostEditor({
             </section>
 
             <section className="fsec">
-              <div className="fsec-title">Заметки</div>
+              <div className="fsec-title">{t.secNotes}</div>
               <textarea
                 className="input textarea"
                 rows={3}
-                placeholder="Любая полезная информация о сервере"
+                placeholder={t.phNotes}
                 value={s.notes}
                 onChange={(e) => set("notes", e.target.value)}
               />
@@ -357,10 +359,10 @@ export function HostEditor({
             {isEdit && (
               <div className="danger-zone">
                 <button type="button" className="btn btn-ghost btn-sm" onClick={forgetHostKey}>
-                  <IconShield size={14} /> Сбросить ключ сервера
+                  <IconShield size={14} /> {t.resetHostKey}
                 </button>
                 <button type="button" className="btn btn-danger-ghost btn-sm" onClick={() => setConfirmDel(true)}>
-                  <IconTrash size={14} /> Удалить
+                  <IconTrash size={14} /> {t.delete}
                 </button>
               </div>
             )}
@@ -370,27 +372,29 @@ export function HostEditor({
 
         <div className="drawer-foot">
           <button className="btn btn-ghost" onClick={onClose}>
-            Отмена
+            {t.cancel}
           </button>
           <div className="grow" />
           <button className="btn btn-secondary" disabled={busy || loading} onClick={() => save(true)}>
-            Сохранить и подключиться
+            {t.saveAndConnect}
           </button>
           <button className="btn btn-primary" disabled={busy || loading} onClick={() => save(false)}>
-            Сохранить
+            {t.save}
           </button>
         </div>
       </div>
 
       {confirmDel && (
         <Confirm
-          title="Удалить сервер?"
+          title={t.confirmDelTitle}
           text={
             <>
-              Сервер <b>{s.name || s.host}</b> будет удалён без возможности восстановления.
+              {t.confirmDelBefore}
+              <b>{s.name || s.host}</b>
+              {t.confirmDelAfter}
             </>
           }
-          confirmText="Удалить"
+          confirmText={t.delete}
           danger
           onCancel={() => setConfirmDel(false)}
           onConfirm={doDelete}

@@ -1,11 +1,14 @@
 mod backup;
 mod crypto;
+mod local_fs;
 mod model;
+mod sftp;
 mod ssh;
 mod vault;
 
 use backup::ImportReport;
 use model::{now, Server, ServerSummary};
+use sftp::{SftpEntry, SftpManager, TransferProgress};
 use ssh::{SshEvent, SshManager};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -16,6 +19,7 @@ use vault::Vault;
 struct AppState {
     vault: Mutex<Vault>,
     ssh: Arc<SshManager>,
+    sftp: Arc<SftpManager>,
 }
 
 fn with_vault<T>(state: &State<'_, AppState>, f: impl FnOnce(&Vault) -> Result<T, String>) -> Result<T, String> {
@@ -49,8 +53,9 @@ fn vault_unlock(state: State<'_, AppState>, password: String) -> Result<(), Stri
 }
 
 #[tauri::command]
-fn vault_lock(state: State<'_, AppState>) -> Result<(), String> {
+async fn vault_lock(state: State<'_, AppState>) -> Result<(), String> {
     state.ssh.disconnect_all();
+    state.sftp.disconnect_all().await;
     with_vault_mut(&state, |v| {
         v.lock();
         Ok(())
@@ -333,6 +338,158 @@ fn ssh_disconnect(state: State<'_, AppState>, session_id: String) {
     state.ssh.disconnect(&session_id);
 }
 
+/* ---------------- SFTP ---------------- */
+
+#[tauri::command]
+async fn sftp_connect(
+    state: State<'_, AppState>,
+    session_id: String,
+    server_id: String,
+    password: Option<String>,
+) -> Result<String, String> {
+    let (server, expected_fp) = {
+        let v = state.vault.lock().map_err(|_| "Внутренняя ошибка".to_string())?;
+        let data = v.data()?;
+        let srv = data
+            .servers
+            .iter()
+            .find(|s| s.id == server_id)
+            .cloned()
+            .ok_or_else(|| "Сервер не найден".to_string())?;
+        let fp = data.known_hosts.get(&srv.host_key_id()).cloned();
+        (srv, fp)
+    };
+
+    let host_key_id = server.host_key_id();
+    let (initial_path, new_fp) = state
+        .sftp
+        .connect(session_id, server, expected_fp, password)
+        .await?;
+
+    if let Ok(mut v) = state.vault.lock() {
+        if let Ok(data) = v.data_mut() {
+            if let Some(fp) = new_fp {
+                data.known_hosts.insert(host_key_id, fp);
+            }
+            if let Some(srv) = data.servers.iter_mut().find(|s| s.id == server_id) {
+                srv.last_connected = Some(now());
+            }
+            let _ = v.save();
+        }
+    }
+
+    Ok(initial_path)
+}
+
+#[tauri::command]
+async fn sftp_disconnect(state: State<'_, AppState>, session_id: String) -> Result<(), String> {
+    state.sftp.disconnect(&session_id).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn sftp_list(
+    state: State<'_, AppState>,
+    session_id: String,
+    path: String,
+) -> Result<(String, Vec<SftpEntry>), String> {
+    state.sftp.list_dir(&session_id, &path).await
+}
+
+#[tauri::command]
+async fn sftp_mkdir(
+    state: State<'_, AppState>,
+    session_id: String,
+    path: String,
+) -> Result<(), String> {
+    state.sftp.mkdir(&session_id, &path).await
+}
+
+#[tauri::command]
+async fn sftp_rename(
+    state: State<'_, AppState>,
+    session_id: String,
+    old_path: String,
+    new_path: String,
+) -> Result<(), String> {
+    state.sftp.rename(&session_id, &old_path, &new_path).await
+}
+
+#[tauri::command]
+async fn sftp_delete(
+    state: State<'_, AppState>,
+    session_id: String,
+    path: String,
+    is_dir: bool,
+) -> Result<(), String> {
+    state.sftp.delete(&session_id, &path, is_dir).await
+}
+
+#[tauri::command]
+async fn sftp_download(
+    state: State<'_, AppState>,
+    session_id: String,
+    remote_path: String,
+    local_path: String,
+    on_progress: Channel<TransferProgress>,
+) -> Result<(), String> {
+    state
+        .sftp
+        .download(&session_id, &remote_path, &local_path, on_progress)
+        .await
+}
+
+#[tauri::command]
+async fn sftp_upload(
+    state: State<'_, AppState>,
+    session_id: String,
+    local_path: String,
+    remote_path: String,
+    on_progress: Channel<TransferProgress>,
+) -> Result<(), String> {
+    state
+        .sftp
+        .upload(&session_id, &local_path, &remote_path, on_progress)
+        .await
+}
+
+/* ---------------- Local FS (for dual-pane SFTP) ---------------- */
+
+#[tauri::command]
+fn local_home() -> String {
+    local_fs::home_dir()
+}
+
+#[tauri::command]
+fn local_drives() -> Vec<String> {
+    local_fs::list_drives()
+}
+
+#[tauri::command]
+fn local_parent(path: String) -> String {
+    local_fs::parent_path(&path)
+}
+
+#[tauri::command]
+fn local_list(path: String) -> Result<(String, Vec<SftpEntry>), String> {
+    local_fs::list_dir(&path)
+}
+
+#[tauri::command]
+fn local_mkdir(path: String) -> Result<(), String> {
+    local_fs::mkdir(&path)
+}
+
+#[tauri::command]
+fn local_rename(old_path: String, new_path: String) -> Result<(), String> {
+    local_fs::rename(&old_path, &new_path)
+}
+
+#[tauri::command]
+fn local_delete(path: String, is_dir: bool) -> Result<(), String> {
+    local_fs::delete(&path, is_dir)
+}
+
 /* ---------------- Entry ---------------- */
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -349,6 +506,7 @@ pub fn run() {
             app.manage(AppState {
                 vault: Mutex::new(Vault::new(data_dir)),
                 ssh: Arc::new(SshManager::default()),
+                sftp: Arc::new(SftpManager::default()),
             });
             Ok(())
         })
@@ -374,6 +532,21 @@ pub fn run() {
             ssh_write,
             ssh_resize,
             ssh_disconnect,
+            sftp_connect,
+            sftp_disconnect,
+            sftp_list,
+            sftp_mkdir,
+            sftp_rename,
+            sftp_delete,
+            sftp_download,
+            sftp_upload,
+            local_home,
+            local_drives,
+            local_parent,
+            local_list,
+            local_mkdir,
+            local_rename,
+            local_delete,
         ])
         .run(tauri::generate_context!())
         .expect("ошибка запуска Vapernal");

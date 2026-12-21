@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { countryName } from "./countries";
 import { CountrySelect } from "./CountrySelect";
+import { useI18n, type Dict, type Lang } from "./i18n";
 import {
   IconCloud,
+  IconColumns,
   IconCopy,
   IconEdit,
+  IconFolder,
   IconGlobe,
   IconGrid,
   IconKey,
@@ -21,6 +24,57 @@ import type { GroupKey, ServerSummary, SortKey } from "./types";
 import { Flag, relTime } from "./ui";
 
 type ViewMode = "grid" | "table";
+type ColId = "name" | "host" | "provider" | "country" | "tags" | "expires_at" | "last_connected" | "actions";
+
+interface ColPref {
+  id: ColId;
+  visible: boolean;
+}
+
+const COLS_KEY = "vapernal.tableCols";
+const WIDTHS_KEY = "vapernal.tableWidths";
+const DEFAULT_COLS: ColPref[] = [
+  { id: "actions", visible: true },
+  { id: "provider", visible: true },
+  { id: "country", visible: true },
+  { id: "host", visible: true },
+  { id: "tags", visible: true },
+  { id: "expires_at", visible: true },
+  { id: "name", visible: false },
+  { id: "last_connected", visible: false },
+];
+
+function loadWidths(): Partial<Record<ColId, number>> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(WIDTHS_KEY) || "{}");
+    return raw && typeof raw === "object" ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function loadCols(): ColPref[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(COLS_KEY) || "");
+    if (!Array.isArray(raw)) return DEFAULT_COLS;
+    const valid = new Set(DEFAULT_COLS.map((c) => c.id));
+    const seen = new Set<ColId>();
+    const out: ColPref[] = [];
+    for (const item of raw) {
+      if (item && valid.has(item.id) && !seen.has(item.id)) {
+        seen.add(item.id);
+        out.push({ id: item.id, visible: item.visible !== false });
+      }
+    }
+    for (const d of DEFAULT_COLS) {
+      if (!seen.has(d.id)) out.push(d);
+    }
+    if (!out.some((c) => c.visible)) out[0].visible = true;
+    return out;
+  } catch {
+    return DEFAULT_COLS;
+  }
+}
 
 interface ViewPrefs {
   sort: SortKey;
@@ -35,40 +89,22 @@ function loadPrefs(): ViewPrefs {
   try {
     const p = JSON.parse(localStorage.getItem(PREFS_KEY) || "");
     return {
-      sort: p.sort ?? "name",
+      sort: p.sort ?? "expires_at",
       dir: p.dir ?? "asc",
       group: p.group ?? "none",
-      view: p.view === "table" ? "table" : "grid",
+      view: p.view === "grid" ? "grid" : "table",
     };
   } catch {
-    return { sort: "name", dir: "asc", group: "none", view: "grid" };
+    return { sort: "expires_at", dir: "asc", group: "none", view: "table" };
   }
 }
-
-const SORT_LABELS: Record<SortKey, string> = {
-  name: "По имени",
-  host: "По адресу (IP)",
-  provider: "По провайдеру",
-  country: "По стране",
-  expires_at: "По дате окончания",
-  last_connected: "По последнему подключению",
-  created_at: "По дате добавления",
-};
-
-const GROUP_LABELS: Record<GroupKey, string> = {
-  none: "Без группировки",
-  provider: "Группы: провайдер",
-  country: "Группы: страна",
-};
-
-const coll = new Intl.Collator("ru", { sensitivity: "base", numeric: true });
 
 function displayName(s: ServerSummary) {
   return s.name || s.host;
 }
 
 /** Сравнение: пустые значения всегда в конце, независимо от направления */
-function cmpStr(a: string, b: string, dir: number) {
+function cmpStr(a: string, b: string, dir: number, coll: Intl.Collator) {
   if (!a && !b) return 0;
   if (!a) return 1;
   if (!b) return -1;
@@ -90,7 +126,7 @@ function parseIpv4(host: string): number[] | null {
 }
 
 /** Сравнение адресов: IPv4 — по числам октетов, остальное — естественно; IPv4 идут перед доменами при asc */
-function cmpHost(a: string, b: string, dir: number) {
+function cmpHost(a: string, b: string, dir: number, coll: Intl.Collator) {
   const ia = parseIpv4(a);
   const ib = parseIpv4(b);
   if (ia && ib) {
@@ -104,7 +140,10 @@ function cmpHost(a: string, b: string, dir: number) {
   return coll.compare(a, b) * dir;
 }
 
-function formatExpiry(iso: string | null): { text: string; tone: "normal" | "warn" | "danger" } | null {
+function formatExpiry(
+  iso: string | null,
+  t: Dict
+): { text: string; tone: "normal" | "warn" | "danger" } | null {
   if (!iso) return null;
   const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return { text: iso, tone: "normal" };
@@ -113,12 +152,12 @@ function formatExpiry(iso: string | null): { text: string; tone: "normal" | "war
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const days = Math.round((exp.getTime() - today.getTime()) / 86400000);
-  if (days < 0) return { text: `${text} (истёк)`, tone: "danger" };
-  if (days < 3) return { text: `${text} (${days === 0 ? "сегодня" : `${days} дн`})`, tone: "warn" };
+  if (days < 0) return { text: `${text} (${t.expExpired})`, tone: "danger" };
+  if (days < 3) return { text: `${text} (${days === 0 ? t.expToday : t.expDays(days)})`, tone: "warn" };
   return { text, tone: "normal" };
 }
 
-function sortServers(list: ServerSummary[], key: SortKey, dirS: "asc" | "desc") {
+function sortServers(list: ServerSummary[], key: SortKey, dirS: "asc" | "desc", lang: Lang, coll: Intl.Collator) {
   const dir = dirS === "asc" ? 1 : -1;
   return [...list].sort((a, b) => {
     let r = 0;
@@ -127,16 +166,16 @@ function sortServers(list: ServerSummary[], key: SortKey, dirS: "asc" | "desc") 
         r = coll.compare(displayName(a), displayName(b)) * dir;
         break;
       case "host":
-        r = cmpHost(a.host, b.host, dir) || (a.port - b.port) * dir;
+        r = cmpHost(a.host, b.host, dir, coll) || (a.port - b.port) * dir;
         break;
       case "provider":
-        r = cmpStr(a.provider, b.provider, dir);
+        r = cmpStr(a.provider, b.provider, dir, coll);
         break;
       case "country":
-        r = cmpStr(countryName(a.country), countryName(b.country), dir);
+        r = cmpStr(countryName(a.country, lang), countryName(b.country, lang), dir, coll);
         break;
       case "expires_at":
-        r = cmpStr(a.expires_at ?? "", b.expires_at ?? "", dir);
+        r = cmpStr(a.expires_at ?? "", b.expires_at ?? "", dir, coll);
         break;
       case "last_connected":
         // «Сначала недавние» при desc
@@ -153,17 +192,40 @@ function sortServers(list: ServerSummary[], key: SortKey, dirS: "asc" | "desc") 
 export function HostsView({
   servers,
   onConnect,
+  onSftp,
   onEdit,
   onNew,
   onDuplicate,
 }: {
   servers: ServerSummary[];
   onConnect: (id: string) => void;
+  onSftp: (id: string) => void;
   onEdit: (id: string) => void;
   onNew: () => void;
   onDuplicate: (id: string) => void;
 }) {
+  const { lang, t } = useI18n();
+  const coll = useMemo(() => new Intl.Collator(lang, { sensitivity: "base", numeric: true }), [lang]);
+  const sortLabels: Record<SortKey, string> = {
+    name: t.sortName,
+    host: t.sortHost,
+    provider: t.sortProvider,
+    country: t.sortCountry,
+    expires_at: t.sortExpires,
+    last_connected: t.sortLast,
+    created_at: t.sortCreated,
+  };
+  const groupLabels: Record<GroupKey, string> = {
+    none: t.groupNone,
+    provider: t.groupProvider,
+    country: t.groupCountry,
+  };
+
   const [prefs, setPrefs] = useState<ViewPrefs>(loadPrefs);
+  const [cols, setCols] = useState<ColPref[]>(loadCols);
+  const [widths, setWidths] = useState<Partial<Record<ColId, number>>>(loadWidths);
+  const [colsOpen, setColsOpen] = useState(false);
+  const colsRef = useRef<HTMLDivElement>(null);
   const [q, setQ] = useState("");
   const [fProvider, setFProvider] = useState("");
   const [fCountry, setFCountry] = useState("");
@@ -172,9 +234,85 @@ export function HostsView({
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
   }, [prefs]);
 
+  useEffect(() => {
+    localStorage.setItem(COLS_KEY, JSON.stringify(cols));
+  }, [cols]);
+
+  useEffect(() => {
+    localStorage.setItem(WIDTHS_KEY, JSON.stringify(widths));
+  }, [widths]);
+
+  const startResize = (e: React.PointerEvent, cid: ColId) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const th = (e.currentTarget as HTMLElement).parentElement;
+    if (!th) return;
+    const startX = e.clientX;
+    const startW = th.getBoundingClientRect().width;
+    const onMove = (ev: PointerEvent) => {
+      const next = Math.max(60, Math.min(800, Math.round(startW + (ev.clientX - startX))));
+      setWidths((prev) => ({ ...prev, [cid]: next }));
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      document.body.classList.remove("is-resizing");
+    };
+    document.body.classList.add("is-resizing");
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  useEffect(() => {
+    if (!colsOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (colsRef.current && !colsRef.current.contains(e.target as Node)) setColsOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setColsOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [colsOpen]);
+
+  const colLabels: Record<ColId, string> = {
+    name: t.thName,
+    host: t.thAddress,
+    provider: t.thProvider,
+    country: t.thCountry,
+    tags: t.thTags,
+    expires_at: t.thExpires,
+    last_connected: t.thConnected,
+    actions: t.thActions,
+  };
+
+  const visibleCols = useMemo(() => cols.filter((c) => c.visible).map((c) => c.id), [cols]);
+
+  const toggleCol = (id: ColId) => {
+    setCols((prev) => {
+      const target = prev.find((c) => c.id === id);
+      if (target?.visible && prev.filter((c) => c.visible).length <= 1) return prev;
+      return prev.map((c) => (c.id === id ? { ...c, visible: !c.visible } : c));
+    });
+  };
+
+  const moveCol = (idx: number, delta: -1 | 1) => {
+    setCols((prev) => {
+      const j = idx + delta;
+      if (j < 0 || j >= prev.length) return prev;
+      const next = [...prev];
+      [next[idx], next[j]] = [next[j], next[idx]];
+      return next;
+    });
+  };
+
   const providers = useMemo(
     () => [...new Set(servers.map((s) => s.provider).filter(Boolean))].sort(coll.compare),
-    [servers]
+    [servers, coll]
   );
   const countries = useMemo(() => [...new Set(servers.map((s) => s.country).filter(Boolean))], [servers]);
 
@@ -189,13 +327,13 @@ export function HostsView({
         x.host.toLowerCase().includes(s) ||
         x.username.toLowerCase().includes(s) ||
         x.provider.toLowerCase().includes(s) ||
-        countryName(x.country).toLowerCase().includes(s) ||
-        x.tags.some((t) => t.toLowerCase().includes(s)) ||
+        countryName(x.country, lang).toLowerCase().includes(s) ||
+        x.tags.some((tg) => tg.toLowerCase().includes(s)) ||
         x.notes.toLowerCase().includes(s)
       );
     });
-    return sortServers(list, prefs.sort, prefs.dir);
-  }, [servers, q, fProvider, fCountry, prefs.sort, prefs.dir]);
+    return sortServers(list, prefs.sort, prefs.dir, lang, coll);
+  }, [servers, q, fProvider, fCountry, prefs.sort, prefs.dir, lang, coll]);
 
   const groups = useMemo(() => {
     if (prefs.group === "none") return [{ key: "", label: "", items: filtered }];
@@ -205,7 +343,7 @@ export function HostsView({
       if (!map.has(k)) map.set(k, []);
       map.get(k)!.push(s);
     }
-    const label = (k: string) => (prefs.group === "provider" ? k : countryName(k));
+    const label = (k: string) => (prefs.group === "provider" ? k : countryName(k, lang));
     const keys = [...map.keys()].sort((a, b) => {
       if (!a) return 1;
       if (!b) return -1;
@@ -215,10 +353,10 @@ export function HostsView({
     });
     return keys.map((k) => ({
       key: k,
-      label: k ? label(k) : prefs.group === "provider" ? "Провайдер не указан" : "Страна не указана",
+      label: k ? label(k) : prefs.group === "provider" ? t.providerNone : t.countryNone,
       items: map.get(k)!,
     }));
-  }, [filtered, prefs]);
+  }, [filtered, prefs, lang, coll, t.providerNone, t.countryNone]);
 
   const hasFilters = !!(q || fProvider || fCountry);
 
@@ -237,7 +375,7 @@ export function HostsView({
         <div className="search">
           <IconSearch size={15} />
           <input
-            placeholder="Поиск по имени, адресу, провайдеру, стране, тегам…"
+            placeholder={t.searchPh}
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
@@ -248,7 +386,7 @@ export function HostsView({
           )}
         </div>
         <button className="btn btn-primary" onClick={onNew}>
-          <IconPlus size={16} /> Новый сервер
+          <IconPlus size={16} /> {t.newServer}
         </button>
       </div>
 
@@ -258,15 +396,15 @@ export function HostsView({
           value={prefs.sort}
           onChange={(e) => setPrefs({ ...prefs, sort: e.target.value as SortKey })}
         >
-          {(Object.keys(SORT_LABELS) as SortKey[]).map((k) => (
+          {(Object.keys(sortLabels) as SortKey[]).map((k) => (
             <option key={k} value={k}>
-              {SORT_LABELS[k]}
+              {sortLabels[k]}
             </option>
           ))}
         </select>
         <button
           className="icon-btn bordered"
-          title={prefs.dir === "asc" ? "По возрастанию" : "По убыванию"}
+          title={prefs.dir === "asc" ? t.sortAsc : t.sortDesc}
           onClick={() => setPrefs({ ...prefs, dir: prefs.dir === "asc" ? "desc" : "asc" })}
         >
           {prefs.dir === "asc" ? <IconSortAsc /> : <IconSortDesc />}
@@ -276,9 +414,9 @@ export function HostsView({
           value={prefs.group}
           onChange={(e) => setPrefs({ ...prefs, group: e.target.value as GroupKey })}
         >
-          {(Object.keys(GROUP_LABELS) as GroupKey[]).map((k) => (
+          {(Object.keys(groupLabels) as GroupKey[]).map((k) => (
             <option key={k} value={k}>
-              {GROUP_LABELS[k]}
+              {groupLabels[k]}
             </option>
           ))}
         </select>
@@ -286,7 +424,7 @@ export function HostsView({
         <div className="sep" />
 
         <select className="input select" value={fProvider} onChange={(e) => setFProvider(e.target.value)}>
-          <option value="">Все провайдеры</option>
+          <option value="">{t.allProviders}</option>
           {providers.map((p) => (
             <option key={p} value={p}>
               {p}
@@ -297,8 +435,8 @@ export function HostsView({
           <CountrySelect
             value={fCountry}
             onChange={setFCountry}
-            placeholder="Все страны"
-            allowEmptyLabel="Все страны"
+            placeholder={t.allCountries}
+            allowEmptyLabel={t.allCountries}
             restrictTo={countries}
             compact
           />
@@ -312,20 +450,83 @@ export function HostsView({
               setFCountry("");
             }}
           >
-            Сбросить
+            {t.reset}
           </button>
         )}
         <div className="grow" />
         <span className="dim small">
           {filtered.length === servers.length
-            ? `${servers.length} серв.`
-            : `${filtered.length} из ${servers.length}`}
+            ? t.countAll(servers.length)
+            : t.countFiltered(filtered.length, servers.length)}
         </span>
-        <div className="view-toggle" role="group" aria-label="Вид списка">
+        {prefs.view === "table" && (
+          <div className="cols-wrap" ref={colsRef}>
+            <button
+              type="button"
+              className={`icon-btn bordered ${colsOpen ? "active-ico" : ""}`}
+              title={t.colsBtn}
+              onClick={() => setColsOpen((v) => !v)}
+            >
+              <IconColumns size={15} />
+            </button>
+            {colsOpen && (
+              <div className="cols-pop">
+                <div className="cols-pop-head">
+                  <span>{t.colsBtn}</span>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => {
+                      setCols(DEFAULT_COLS);
+                      setWidths({});
+                    }}
+                  >
+                    {t.colsReset}
+                  </button>
+                </div>
+                <div className="cols-list">
+                  {cols.map((c, i) => (
+                    <div key={c.id} className="cols-item">
+                      <label className="cols-check">
+                        <input
+                          type="checkbox"
+                          checked={c.visible}
+                          onChange={() => toggleCol(c.id)}
+                        />
+                        <span>{colLabels[c.id]}</span>
+                      </label>
+                      <div className="cols-arrows">
+                        <button
+                          type="button"
+                          className="col-mv"
+                          title={t.colUp}
+                          disabled={i === 0}
+                          onClick={() => moveCol(i, -1)}
+                        >
+                          ▲
+                        </button>
+                        <button
+                          type="button"
+                          className="col-mv"
+                          title={t.colDown}
+                          disabled={i === cols.length - 1}
+                          onClick={() => moveCol(i, 1)}
+                        >
+                          ▼
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+        <div className="view-toggle" role="group">
           <button
             type="button"
             className={prefs.view === "grid" ? "active" : ""}
-            title="Плитками"
+            title={t.viewGrid}
             onClick={() => setPrefs({ ...prefs, view: "grid" })}
           >
             <IconGrid size={15} />
@@ -333,7 +534,7 @@ export function HostsView({
           <button
             type="button"
             className={prefs.view === "table" ? "active" : ""}
-            title="Таблицей (строками)"
+            title={t.viewTable}
             onClick={() => setPrefs({ ...prefs, view: "table" })}
           >
             <IconList size={15} />
@@ -347,16 +548,16 @@ export function HostsView({
             <div className="empty-icon">
               <IconServer size={40} />
             </div>
-            <h3>Пока нет серверов</h3>
-            <p>Добавьте первый сервер, чтобы подключаться к нему в один клик.</p>
+            <h3>{t.noServersTitle}</h3>
+            <p>{t.noServersText}</p>
             <button className="btn btn-primary" onClick={onNew}>
-              <IconPlus size={16} /> Добавить сервер
+              <IconPlus size={16} /> {t.addServer}
             </button>
           </div>
         ) : filtered.length === 0 ? (
           <div className="empty">
-            <h3>Ничего не найдено</h3>
-            <p>Попробуйте изменить поиск или фильтры.</p>
+            <h3>{t.notFoundTitle}</h3>
+            <p>{t.notFoundText}</p>
           </div>
         ) : (
           groups.map((g) => (
@@ -379,6 +580,7 @@ export function HostsView({
                       key={s.id}
                       s={s}
                       onConnect={() => onConnect(s.id)}
+                      onSftp={() => onSftp(s.id)}
                       onEdit={() => onEdit(s.id)}
                       onDuplicate={() => onDuplicate(s.id)}
                     />
@@ -386,29 +588,29 @@ export function HostsView({
                 </div>
               ) : (
                 <div className="htable-wrap">
-                  <table className="htable">
+                  <table className={`htable ${Object.keys(widths).length ? "has-widths" : ""}`}>
                     <thead>
                       <tr>
-                        <th className="sortable" onClick={() => toggleSort("name")}>
-                          Имя {sortArrow("name")}
-                        </th>
-                        <th className="sortable" onClick={() => toggleSort("host")}>
-                          Адрес {sortArrow("host")}
-                        </th>
-                        <th className="sortable" onClick={() => toggleSort("provider")}>
-                          Провайдер {sortArrow("provider")}
-                        </th>
-                        <th className="sortable" onClick={() => toggleSort("country")}>
-                          Страна {sortArrow("country")}
-                        </th>
-                        <th>Теги</th>
-                        <th className="sortable" onClick={() => toggleSort("expires_at")}>
-                          Окончание {sortArrow("expires_at")}
-                        </th>
-                        <th className="sortable" onClick={() => toggleSort("last_connected")}>
-                          Подключение {sortArrow("last_connected")}
-                        </th>
-                        <th className="col-actions" />
+                        {visibleCols.map((cid) => {
+                          const sortable = cid !== "tags" && cid !== "actions";
+                          const w = widths[cid];
+                          return (
+                            <th
+                              key={cid}
+                              className={`${sortable ? "sortable" : ""} ${cid === "actions" ? "col-actions" : ""}`}
+                              style={w ? { width: w, minWidth: w, maxWidth: w } : undefined}
+                              onClick={sortable ? () => toggleSort(cid as SortKey) : undefined}
+                            >
+                              {cid === "actions" ? "" : colLabels[cid]}
+                              {sortable ? sortArrow(cid as SortKey) : null}
+                              <span
+                                className="col-resizer"
+                                onPointerDown={(e) => startResize(e, cid)}
+                                onClick={(e) => e.stopPropagation()}
+                              />
+                            </th>
+                          );
+                        })}
                       </tr>
                     </thead>
                     <tbody>
@@ -416,7 +618,10 @@ export function HostsView({
                         <HostRow
                           key={s.id}
                           s={s}
+                          cols={visibleCols}
+                          widths={widths}
                           onConnect={() => onConnect(s.id)}
+                          onSftp={() => onSftp(s.id)}
                           onEdit={() => onEdit(s.id)}
                           onDuplicate={() => onDuplicate(s.id)}
                         />
@@ -436,17 +641,20 @@ export function HostsView({
 function HostCard({
   s,
   onConnect,
+  onSftp,
   onEdit,
   onDuplicate,
 }: {
   s: ServerSummary;
   onConnect: () => void;
+  onSftp: () => void;
   onEdit: () => void;
   onDuplicate: () => void;
 }) {
-  const exp = formatExpiry(s.expires_at);
+  const { lang, t } = useI18n();
+  const exp = formatExpiry(s.expires_at, t);
   return (
-    <div className="card" onDoubleClick={onConnect} title="Двойной щелчок — подключиться">
+    <div className="card" onDoubleClick={onConnect} title={t.dblClickHint}>
       <div className="card-icon">
         {s.country ? <Flag code={s.country} size={22} /> : <IconServer size={22} />}
       </div>
@@ -460,30 +668,35 @@ function HostCard({
           {s.port !== 22 ? `:${s.port}` : ""}
         </div>
         <div className="card-meta">
-          {s.provider && (
-            <span className="chip">
-              <IconCloud size={11} /> {s.provider}
+          {s.provider && <span className="chip chip-provider">{s.provider}</span>}
+          {s.country && <span className="chip">{countryName(s.country, lang)}</span>}
+          {exp && (
+            <span className={`chip chip-exp-${exp.tone}`}>
+              {t.cardUntil} {exp.text}
             </span>
           )}
-          {s.country && <span className="chip">{countryName(s.country)}</span>}
-          {exp && <span className={`chip chip-exp-${exp.tone}`}>До: {exp.text}</span>}
-          {s.tags.map((t) => (
-            <span key={t} className="chip chip-tag">
-              #{t}
+          {s.tags.map((tg) => (
+            <span key={tg} className="chip chip-tag">
+              #{tg}
             </span>
           ))}
         </div>
-        <div className="card-time">Подключение: {relTime(s.last_connected)}</div>
+        <div className="card-time">
+          {t.cardConnected} {relTime(s.last_connected, t, lang)}
+        </div>
       </div>
       <div className="card-actions">
-        <button className="icon-btn connect" title="Подключиться" onClick={onConnect}>
-          <IconPlay size={15} />
+        <button className="act-btn act-connect" title={t.actConnect} onClick={onConnect}>
+          <IconPlay size={14} fill="currentColor" stroke="none" />
         </button>
-        <button className="icon-btn" title="Редактировать" onClick={onEdit}>
-          <IconEdit size={15} />
+        <button className="act-btn act-sftp" title={t.actSftp} onClick={onSftp}>
+          <IconFolder size={14} fill="currentColor" stroke="none" />
         </button>
-        <button className="icon-btn" title="Дублировать" onClick={onDuplicate}>
-          <IconCopy size={15} />
+        <button className="act-btn act-edit" title={t.actEdit} onClick={onEdit}>
+          <IconEdit size={13} strokeWidth={2.2} />
+        </button>
+        <button className="act-btn act-dup" title={t.actDuplicate} onClick={onDuplicate}>
+          <IconCopy size={13} strokeWidth={2} />
         </button>
       </div>
     </div>
@@ -492,79 +705,118 @@ function HostCard({
 
 function HostRow({
   s,
+  cols,
+  widths,
   onConnect,
+  onSftp,
   onEdit,
   onDuplicate,
 }: {
   s: ServerSummary;
+  cols: ColId[];
+  widths: Partial<Record<ColId, number>>;
   onConnect: () => void;
+  onSftp: () => void;
   onEdit: () => void;
   onDuplicate: () => void;
 }) {
-  const exp = formatExpiry(s.expires_at);
+  const { lang, t } = useI18n();
+  const exp = formatExpiry(s.expires_at, t);
+  const cellStyle = (cid: ColId) => {
+    const w = widths[cid];
+    return w ? { width: w, minWidth: w, maxWidth: w } : undefined;
+  };
+  const renderCell = (cid: ColId) => {
+    switch (cid) {
+      case "name":
+        return (
+          <td key={cid} className="hcell-name" style={cellStyle(cid)}>
+            <div className="hcell-name-in">
+              <span className="hrow-ico">
+                {s.country ? <Flag code={s.country} size={14} /> : <IconServer size={15} />}
+              </span>
+              <span className="hrow-title">{displayName(s)}</span>
+              {s.auth_type === "key" && <IconKey size={12} className="dim" />}
+            </div>
+          </td>
+        );
+      case "host":
+        return (
+          <td key={cid} className="mono dim" style={cellStyle(cid)}>
+            {s.username}@{s.host}
+            {s.port !== 22 ? `:${s.port}` : ""}
+          </td>
+        );
+      case "provider":
+        return (
+          <td key={cid} style={cellStyle(cid)}>
+            {s.provider ? (
+              <span className="chip chip-provider">{s.provider}</span>
+            ) : (
+              <span className="dim">—</span>
+            )}
+          </td>
+        );
+      case "country":
+        return (
+          <td key={cid} style={cellStyle(cid)}>
+            {s.country ? (
+              <span className="hcell-country">
+                <Flag code={s.country} size={12} /> {countryName(s.country, lang)}
+              </span>
+            ) : (
+              <span className="dim">—</span>
+            )}
+          </td>
+        );
+      case "tags":
+        return (
+          <td key={cid} style={cellStyle(cid)}>
+            <div className="hcell-tags">
+              {s.tags.map((tg) => (
+                <span key={tg} className="chip chip-tag">
+                  #{tg}
+                </span>
+              ))}
+            </div>
+          </td>
+        );
+      case "expires_at":
+        return (
+          <td key={cid} className="nowrap" style={cellStyle(cid)}>
+            {exp ? <span className={`exp-text exp-${exp.tone}`}>{exp.text}</span> : <span className="dim">—</span>}
+          </td>
+        );
+      case "last_connected":
+        return (
+          <td key={cid} className="dim small nowrap" style={cellStyle(cid)}>
+            {relTime(s.last_connected, t, lang)}
+          </td>
+        );
+      case "actions":
+        return (
+          <td key={cid} className="col-actions" style={cellStyle(cid)}>
+            <div className="hrow-actions">
+              <button className="act-btn act-sm act-connect" title={t.actConnect} onClick={onConnect}>
+                <IconPlay size={12} fill="currentColor" stroke="none" />
+              </button>
+              <button className="act-btn act-sm act-sftp" title={t.actSftp} onClick={onSftp}>
+                <IconFolder size={12} fill="currentColor" stroke="none" />
+              </button>
+              <button className="act-btn act-sm act-edit" title={t.actEdit} onClick={onEdit}>
+                <IconEdit size={12} strokeWidth={2.2} />
+              </button>
+              <button className="act-btn act-sm act-dup" title={t.actDuplicate} onClick={onDuplicate}>
+                <IconCopy size={12} strokeWidth={2} />
+              </button>
+            </div>
+          </td>
+        );
+    }
+  };
   return (
-    <tr className="hrow" onDoubleClick={onConnect} title="Двойной щелчок — подключиться">
-      <td className="hcell-name">
-        <div className="hcell-name-in">
-          <span className="hrow-ico">
-            {s.country ? <Flag code={s.country} size={14} /> : <IconServer size={15} />}
-          </span>
-          <span className="hrow-title">{displayName(s)}</span>
-          {s.auth_type === "key" && <IconKey size={12} className="dim" />}
-        </div>
-      </td>
-      <td className="mono dim">
-        {s.username}@{s.host}
-        {s.port !== 22 ? `:${s.port}` : ""}
-      </td>
-      <td>
-        {s.provider ? (
-          <span className="chip">
-            <IconCloud size={11} /> {s.provider}
-          </span>
-        ) : (
-          <span className="dim">—</span>
-        )}
-      </td>
-      <td>
-        {s.country ? (
-          <span className="hcell-country">
-            <Flag code={s.country} size={12} /> {countryName(s.country)}
-          </span>
-        ) : (
-          <span className="dim">—</span>
-        )}
-      </td>
-      <td>
-        <div className="hcell-tags">
-          {s.tags.map((t) => (
-            <span key={t} className="chip chip-tag">
-              #{t}
-            </span>
-          ))}
-        </div>
-      </td>
-      <td className="nowrap">
-        {exp ? (
-          <span className={`exp-text exp-${exp.tone}`}>{exp.text}</span>
-        ) : (
-          <span className="dim">—</span>
-        )}
-      </td>
-      <td className="dim small nowrap">{relTime(s.last_connected)}</td>
-      <td className="col-actions">
-        <div className="hrow-actions">
-          <button className="icon-btn sm connect" title="Подключиться" onClick={onConnect}>
-            <IconPlay size={13} />
-          </button>
-          <button className="icon-btn sm" title="Редактировать" onClick={onEdit}>
-            <IconEdit size={13} />
-          </button>
-          <button className="icon-btn sm" title="Дублировать" onClick={onDuplicate}>
-            <IconCopy size={13} />
-          </button>
-        </div>
-      </td>
+    <tr className="hrow" onDoubleClick={onConnect} title={t.dblClickHint}>
+      {cols.map(renderCell)}
     </tr>
   );
 }

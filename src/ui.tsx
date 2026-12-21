@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { useI18n, type Dict, type Lang } from "./i18n";
 import { IconX } from "./icons";
 
 /* ---------------- Toasts ---------------- */
@@ -62,6 +63,7 @@ export function Modal({
   footer?: ReactNode;
   width?: number;
 }) {
+  const { t } = useI18n();
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -75,7 +77,7 @@ export function Modal({
       <div className="modal" style={{ width }} onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <h3>{title}</h3>
-          <button className="icon-btn" onClick={onClose} title="Закрыть">
+          <button className="icon-btn" onClick={onClose} title={t.close}>
             <IconX />
           </button>
         </div>
@@ -91,7 +93,7 @@ export function Modal({
 export function Confirm({
   title,
   text,
-  confirmText = "Подтвердить",
+  confirmText,
   danger,
   onConfirm,
   onCancel,
@@ -103,6 +105,7 @@ export function Confirm({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <Modal
       title={title}
@@ -110,10 +113,10 @@ export function Confirm({
       footer={
         <>
           <button className="btn btn-ghost" onClick={onCancel}>
-            Отмена
+            {t.cancel}
           </button>
           <button className={`btn ${danger ? "btn-danger" : "btn-primary"}`} onClick={onConfirm} autoFocus>
-            {confirmText}
+            {confirmText ?? t.confirm}
           </button>
         </>
       }
@@ -137,12 +140,12 @@ export function Flag({ code, size = 18 }: { code: string; size?: number }) {
 
 /* ---------------- Time ---------------- */
 
-export function relTime(ts: number | null): string {
-  if (!ts) return "никогда";
+export function relTime(ts: number | null, t: Dict, lang: Lang): string {
+  if (!ts) return t.never;
   const diff = Date.now() / 1000 - ts;
-  if (diff < 60) return "только что";
-  if (diff < 3600) return `${Math.floor(diff / 60)} мин назад`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)} ч назад`;
-  if (diff < 86400 * 30) return `${Math.floor(diff / 86400)} дн назад`;
-  return new Date(ts * 1000).toLocaleDateString("ru-RU");
+  if (diff < 60) return t.justNow;
+  if (diff < 3600) return t.minAgo(Math.floor(diff / 60));
+  if (diff < 86400) return t.hourAgo(Math.floor(diff / 3600));
+  if (diff < 86400 * 30) return t.dayAgo(Math.floor(diff / 86400));
+  return new Date(ts * 1000).toLocaleDateString(lang === "en" ? "en-US" : "ru-RU");
 }

@@ -1,8 +1,12 @@
 import { useState, type FormEvent } from "react";
 import { api, errMsg } from "./api";
+import { useI18n } from "./i18n";
+import { useTheme } from "./theme";
 import { IconEye, IconEyeOff, Logo } from "./icons";
 
 export function LockScreen({ mode, onDone }: { mode: "new" | "locked"; onDone: () => void }) {
+  const { lang, setLang, t } = useI18n();
+  const { theme, setTheme } = useTheme();
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
   const [show, setShow] = useState(false);
@@ -14,8 +18,8 @@ export function LockScreen({ mode, onDone }: { mode: "new" | "locked"; onDone: (
     e.preventDefault();
     setErr("");
     if (isNew) {
-      if (pw.length < 6) return setErr("Мастер-пароль должен быть не короче 6 символов");
-      if (pw !== pw2) return setErr("Пароли не совпадают");
+      if (pw.length < 6) return setErr(t.pwMin6);
+      if (pw !== pw2) return setErr(t.pwMismatch);
     } else if (!pw) {
       return;
     }
@@ -35,22 +39,36 @@ export function LockScreen({ mode, onDone }: { mode: "new" | "locked"; onDone: (
 
   return (
     <div className="lock">
+      <div className="lock-lang">
+        <div className="seg seg-sm">
+          <button type="button" className={theme === "dark" ? "active" : ""} onClick={() => setTheme("dark")}>
+            {t.themeDark}
+          </button>
+          <button type="button" className={theme === "light" ? "active" : ""} onClick={() => setTheme("light")}>
+            {t.themeLight}
+          </button>
+        </div>
+        <div className="seg seg-sm">
+          <button type="button" className={lang === "ru" ? "active" : ""} onClick={() => setLang("ru")}>
+            RU
+          </button>
+          <button type="button" className={lang === "en" ? "active" : ""} onClick={() => setLang("en")}>
+            EN
+          </button>
+        </div>
+      </div>
       <form className="lock-card" onSubmit={submit}>
         <div className="lock-logo">
           <Logo size={64} />
         </div>
         <h1>Vapernal</h1>
-        <p className="lock-sub">
-          {isNew
-            ? "Придумайте мастер-пароль. Он шифрует все сохранённые серверы, пароли и ключи."
-            : "Введите мастер-пароль, чтобы разблокировать хранилище"}
-        </p>
+        <p className="lock-sub">{isNew ? t.lockNewSub : t.lockSub}</p>
 
         <div className="input-wrap">
           <input
             className="input input-lg"
             type={show ? "text" : "password"}
-            placeholder="Мастер-пароль"
+            placeholder={t.masterPw}
             value={pw}
             onChange={(e) => setPw(e.target.value)}
             autoFocus
@@ -63,7 +81,7 @@ export function LockScreen({ mode, onDone }: { mode: "new" | "locked"; onDone: (
           <input
             className="input input-lg"
             type={show ? "text" : "password"}
-            placeholder="Повторите мастер-пароль"
+            placeholder={t.repeatMasterPw}
             value={pw2}
             onChange={(e) => setPw2(e.target.value)}
           />
@@ -72,14 +90,10 @@ export function LockScreen({ mode, onDone }: { mode: "new" | "locked"; onDone: (
         {err && <div className="form-error">{err}</div>}
 
         <button className="btn btn-primary btn-lg" disabled={busy} type="submit">
-          {busy ? "Проверка…" : isNew ? "Создать хранилище" : "Разблокировать"}
+          {busy ? t.checking : isNew ? t.createVault : t.unlock}
         </button>
 
-        {isNew && (
-          <p className="lock-hint">
-            ⚠ Восстановить забытый мастер-пароль невозможно. Сохраните его в надёжном месте.
-          </p>
-        )}
+        {isNew && <p className="lock-hint">{t.lockHint}</p>}
       </form>
     </div>
   );

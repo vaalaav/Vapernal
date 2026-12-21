@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errMsg } from "./api";
 import { HostEditor } from "./HostEditor";
 import { HostsView } from "./HostsView";
+import { useI18n } from "./i18n";
 import { IconLock, IconServer, IconSettings } from "./icons";
 import { LockScreen } from "./LockScreen";
 import { SettingsView } from "./SettingsView";
+import { SftpTab } from "./SftpTab";
 import { TerminalTab } from "./TerminalTab";
 import { TitleBar, type TabInfo } from "./TitleBar";
 import type { ServerSummary, VaultStatus } from "./types";
@@ -12,6 +14,7 @@ import { Confirm, Toaster, toast } from "./ui";
 
 interface SessionTab extends TabInfo {
   serverId: string;
+  kind: "ssh" | "sftp";
 }
 
 export default function App() {
@@ -42,6 +45,7 @@ export default function App() {
 }
 
 function Main({ onLocked }: { onLocked: () => void }) {
+  const { t } = useI18n();
   const [servers, setServers] = useState<ServerSummary[]>([]);
   const [page, setPage] = useState<"hosts" | "settings">("hosts");
   const [tabs, setTabs] = useState<SessionTab[]>([]);
@@ -66,9 +70,20 @@ function Main({ onLocked }: { onLocked: () => void }) {
   const connect = (serverId: string) => {
     const srv = servers.find((s) => s.id === serverId);
     const id = crypto.randomUUID();
-    setTabs((t) => [...t, { id, serverId, title: srv ? srv.name || srv.host : "SSH", status: "connecting" }]);
+    setTabs((t) => [...t, { id, serverId, kind: "ssh", title: srv ? srv.name || srv.host : "SSH", status: "connecting" }]);
     setActive(id);
     // обновим «последнее подключение» через пару секунд
+    setTimeout(reload, 2500);
+  };
+
+  const openSftp = (serverId: string) => {
+    const srv = servers.find((s) => s.id === serverId);
+    const id = crypto.randomUUID();
+    setTabs((t) => [
+      ...t,
+      { id, serverId, kind: "sftp", title: `${srv ? srv.name || srv.host : "SFTP"}`, status: "connecting" },
+    ]);
+    setActive(id);
     setTimeout(reload, 2500);
   };
 
@@ -91,7 +106,7 @@ function Main({ onLocked }: { onLocked: () => void }) {
   const duplicate = async (id: string) => {
     try {
       await api.serverDuplicate(id);
-      toast("Создана копия сервера", "success");
+      toast(t.serverDuplicated, "success");
       reload();
     } catch (e) {
       toast(errMsg(e), "error");
@@ -134,21 +149,21 @@ function Main({ onLocked }: { onLocked: () => void }) {
           <nav className="sidebar">
             <button className={`nav ${page === "hosts" ? "active" : ""}`} onClick={() => setPage("hosts")}>
               <IconServer size={18} />
-              <span>Серверы</span>
+              <span>{t.navServers}</span>
               <span className="nav-count">{servers.length}</span>
             </button>
             <button className={`nav ${page === "settings" ? "active" : ""}`} onClick={() => setPage("settings")}>
               <IconSettings size={18} />
-              <span>Настройки</span>
+              <span>{t.navSettings}</span>
             </button>
             <div className="grow" />
             <button
               className="nav"
               onClick={() => (tabs.length ? setConfirmLock(true) : doLock())}
-              title="Заблокировать хранилище"
+              title={t.lockTitle}
             >
               <IconLock size={18} />
-              <span>Заблокировать</span>
+              <span>{t.navLock}</span>
             </button>
           </nav>
           <main className="content">
@@ -156,6 +171,7 @@ function Main({ onLocked }: { onLocked: () => void }) {
               <HostsView
                 servers={servers}
                 onConnect={connect}
+                onSftp={openSftp}
                 onEdit={(id) => setEditor({ id })}
                 onNew={() => setEditor({ id: null })}
                 onDuplicate={duplicate}
@@ -166,16 +182,27 @@ function Main({ onLocked }: { onLocked: () => void }) {
           </main>
         </div>
 
-        {tabs.map((t) => (
-          <TerminalTab
-            key={t.id}
-            serverId={t.serverId}
-            title={t.title}
-            active={active === t.id}
-            onStatus={(s) => setTabStatus(t.id, s)}
-            onClose={() => closeTab(t.id)}
-          />
-        ))}
+        {tabs.map((tab) =>
+          tab.kind === "sftp" ? (
+            <SftpTab
+              key={tab.id}
+              serverId={tab.serverId}
+              title={tab.title}
+              active={active === tab.id}
+              onStatus={(s) => setTabStatus(tab.id, s)}
+              onClose={() => closeTab(tab.id)}
+            />
+          ) : (
+            <TerminalTab
+              key={tab.id}
+              serverId={tab.serverId}
+              title={tab.title}
+              active={active === tab.id}
+              onStatus={(s) => setTabStatus(tab.id, s)}
+              onClose={() => closeTab(tab.id)}
+            />
+          )
+        )}
       </div>
 
       {editor && (
@@ -192,7 +219,7 @@ function Main({ onLocked }: { onLocked: () => void }) {
                 const tabId = crypto.randomUUID();
                 setTabs((t) => [
                   ...t,
-                  { id: tabId, serverId: id, title: srv ? srv.name || srv.host : "SSH", status: "connecting" },
+                  { id: tabId, serverId: id, kind: "ssh", title: srv ? srv.name || srv.host : "SSH", status: "connecting" },
                 ]);
                 setActive(tabId);
               }
@@ -207,9 +234,9 @@ function Main({ onLocked }: { onLocked: () => void }) {
 
       {confirmLock && (
         <Confirm
-          title="Заблокировать хранилище?"
-          text={`Все открытые SSH-сессии (${tabs.length}) будут закрыты.`}
-          confirmText="Заблокировать"
+          title={t.confirmLockTitle}
+          text={t.confirmLockText(tabs.length)}
+          confirmText={t.navLock}
           onCancel={() => setConfirmLock(false)}
           onConfirm={doLock}
         />

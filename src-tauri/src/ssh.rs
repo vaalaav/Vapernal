@@ -85,7 +85,7 @@ impl SshManager {
     }
 }
 
-struct ClientHandler {
+pub(crate) struct ClientHandler {
     expected_fp: Option<String>,
     observed_fp: Arc<Mutex<Option<String>>>,
     key_mismatch: Arc<Mutex<Option<(String, String)>>>,
@@ -117,22 +117,13 @@ impl client::Handler for ClientHandler {
     }
 }
 
-/// Подключается к SSH-серверу, проверяет отпечаток ключа (TOFU), выполняет аутентификацию,
-/// открывает PTY + shell и запускает фоновую задачу для обмена данными.
-/// Возвращает новый отпечаток ключа, если сервер был встречен впервые.
-pub async fn connect_session(
-    ssh_mgr: Arc<SshManager>,
-    session_id: String,
-    server: Server,
+/// Устанавливает SSH-соединение, проверяет отпечаток (TOFU) и выполняет аутентификацию.
+/// Возвращает (Handle, новый_отпечаток_если_TOFU).
+pub(crate) async fn open_authenticated_handle(
+    server: &Server,
     expected_fp: Option<String>,
     password_override: Option<String>,
-    cols: u32,
-    rows: u32,
-    on_event: Channel<SshEvent>,
-) -> Result<Option<String>, String> {
-    let cols = cols.max(10);
-    let rows = rows.max(4);
-
+) -> Result<(client::Handle<ClientHandler>, Option<String>), String> {
     // Заранее проверяем наличие учётных данных, чтобы не открывать соединение зря
     let effective_password = password_override
         .filter(|p| !p.is_empty())
@@ -233,6 +224,27 @@ pub async fn connect_session(
         let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
         return Err("AUTH_FAILED".into());
     }
+
+    Ok((handle, new_fp))
+}
+
+/// Подключается к SSH-серверу, проверяет отпечаток ключа (TOFU), выполняет аутентификацию,
+/// открывает PTY + shell и запускает фоновую задачу для обмена данными.
+/// Возвращает новый отпечаток ключа, если сервер был встречен впервые.
+pub async fn connect_session(
+    ssh_mgr: Arc<SshManager>,
+    session_id: String,
+    server: Server,
+    expected_fp: Option<String>,
+    password_override: Option<String>,
+    cols: u32,
+    rows: u32,
+    on_event: Channel<SshEvent>,
+) -> Result<Option<String>, String> {
+    let cols = cols.max(10);
+    let rows = rows.max(4);
+
+    let (handle, new_fp) = open_authenticated_handle(&server, expected_fp, password_override).await?;
 
     // Открываем канал, PTY и shell
     let channel = handle

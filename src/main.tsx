@@ -4,6 +4,8 @@ import "flag-icons/css/flag-icons.min.css";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 import App from "./App";
+import { I18nProvider } from "./i18n";
+import { ThemeProvider } from "./theme";
 
 // Отключаем стандартное контекстное меню браузера (кроме полей ввода)
 window.addEventListener("contextmenu", (e) => {
@@ -14,6 +16,10 @@ window.addEventListener("contextmenu", (e) => {
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <App />
+    <ThemeProvider>
+      <I18nProvider>
+        <App />
+      </I18nProvider>
+    </ThemeProvider>
   </React.StrictMode>
 );
