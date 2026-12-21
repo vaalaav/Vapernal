@@ -1,5 +1,7 @@
 # Vapernal
 
+**Русский** | [English](README.en.md)
+
 Десктопный SSH-клиент и менеджер серверов на базе **Tauri 2**, **Rust**, **React** и **TypeScript**.
 
 ## Скачать
