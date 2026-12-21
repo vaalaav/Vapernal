@@ -1,0 +1,55 @@
+import { invoke, Channel } from "@tauri-apps/api/core";
+import type { ImportReport, Server, ServerSummary, SshEvent, VaultStatus } from "./types";
+
+export const api = {
+  vaultStatus: () => invoke<VaultStatus>("vault_status"),
+  vaultCreate: (password: string) => invoke<void>("vault_create", { password }),
+  vaultUnlock: (password: string) => invoke<void>("vault_unlock", { password }),
+  vaultLock: () => invoke<void>("vault_lock"),
+  vaultChangePassword: (oldPassword: string, newPassword: string) =>
+    invoke<void>("vault_change_password", { oldPassword, newPassword }),
+
+  serversList: () => invoke<ServerSummary[]>("servers_list"),
+  serverGet: (id: string) => invoke<Server>("server_get", { id }),
+  serverSave: (server: Server) => invoke<ServerSummary>("server_save", { server }),
+  serverDelete: (id: string) => invoke<void>("server_delete", { id }),
+  serverDuplicate: (id: string) => invoke<ServerSummary>("server_duplicate", { id }),
+  knownHostForget: (id: string) => invoke<void>("known_host_forget", { id }),
+
+  historyList: () => invoke<string[]>("history_list"),
+  historyAdd: (command: string) => invoke<string[]>("history_add", { command }),
+  historyRemove: (command: string) => invoke<string[]>("history_remove", { command }),
+
+  readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
+
+  backupExport: (path: string, password: string, includeSecrets: boolean) =>
+    invoke<number>("backup_export", { path, password, includeSecrets }),
+  backupImport: (path: string, password: string, mode: "merge" | "replace") =>
+    invoke<ImportReport>("backup_import", { path, password, mode }),
+
+  sshConnect: (
+    sessionId: string,
+    serverId: string,
+    cols: number,
+    rows: number,
+    onEvent: Channel<SshEvent>,
+    password: string | null = null
+  ) => invoke<void>("ssh_connect", { sessionId, serverId, cols, rows, onEvent, password }),
+  sshWrite: (sessionId: string, data: string) => invoke<void>("ssh_write", { sessionId, data }),
+  sshResize: (sessionId: string, cols: number, rows: number) =>
+    invoke<void>("ssh_resize", { sessionId, cols, rows }),
+  sshDisconnect: (sessionId: string) => invoke<void>("ssh_disconnect", { sessionId }),
+};
+
+export function errMsg(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e && typeof e === "object" && "message" in e) return String((e as any).message);
+  return String(e);
+}
+
+export function b64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
