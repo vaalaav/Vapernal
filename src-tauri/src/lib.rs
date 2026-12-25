@@ -9,7 +9,7 @@ mod vault;
 
 use backup::ImportReport;
 use model::{now, Server, ServerSummary};
-use server_backup::{BackupEvent, ServerBackupOptions, ServerInspectInfo};
+use server_backup::{BackupEvent, BackupFsEntry, ServerBackupOptions, ServerInspectInfo};
 use sftp::{SftpEntry, SftpManager, TransferProgress};
 use ssh::{SshEvent, SshManager};
 use std::path::Path;
@@ -532,6 +532,20 @@ async fn server_backup_inspect(
 }
 
 #[tauri::command]
+async fn server_backup_list_dir(
+    state: State<'_, AppState>,
+    server_id: String,
+    path: String,
+    password: Option<String>,
+) -> Result<Vec<BackupFsEntry>, String> {
+    let (srv, fp) = load_server_and_fp(&state, &server_id)?;
+    let key_id = srv.host_key_id();
+    let (entries, new_fp) = server_backup::list_dir(srv, fp, password, path).await?;
+    save_tofu_fp(&state, key_id, new_fp);
+    Ok(entries)
+}
+
+#[tauri::command]
 fn server_backup_is_encrypted(local_path: String) -> Result<bool, String> {
     server_backup::is_encrypted_file(&local_path)
 }
@@ -648,6 +662,7 @@ pub fn run() {
             local_rename,
             local_delete,
             server_backup_inspect,
+            server_backup_list_dir,
             server_backup_is_encrypted,
             server_backup_create,
             server_backup_restore,

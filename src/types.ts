@@ -52,6 +52,13 @@ export interface BackupEvent {
   total: number;
 }
 
+export interface BackupFsEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+}
+
 export interface ServerInspectInfo {
   os_pretty: string;
   os_id: string;

@@ -1,6 +1,7 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
 import type {
   BackupEvent,
+  BackupFsEntry,
   ImportReport,
   Server,
   ServerBackupOptions,
@@ -85,6 +86,8 @@ export const api = {
 
   serverBackupInspect: (serverId: string, password: string | null = null) =>
     invoke<ServerInspectInfo>("server_backup_inspect", { serverId, password }),
+  serverBackupListDir: (serverId: string, path: string, password: string | null = null) =>
+    invoke<BackupFsEntry[]>("server_backup_list_dir", { serverId, path, password }),
   serverBackupIsEncrypted: (localPath: string) =>
     invoke<boolean>("server_backup_is_encrypted", { localPath }),
   serverBackupCreate: (

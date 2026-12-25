@@ -1,17 +1,26 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Channel } from "@tauri-apps/api/core";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { api, errMsg } from "./api";
 import { useI18n } from "./i18n";
-import { IconDownload, IconLock, IconUpload } from "./icons";
-import type { BackupEvent, ServerInspectInfo, ServerSummary } from "./types";
+import { IconDownload, IconFile, IconFolder, IconLock, IconUpload, IconX } from "./icons";
+import type { BackupEvent, BackupFsEntry, ServerInspectInfo, ServerSummary } from "./types";
 import { Modal, toast } from "./ui";
+
+const DEFAULT_DATA_DIRS = ["/var/www", "/opt", "/srv", "/home", "/root"];
+const DEFAULT_CONFIG_DIRS = ["/etc"];
+const DEFAULT_DOCKER_DIRS = ["/var/lib/docker/volumes"];
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
   return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function isUnder(path: string, base: string): boolean {
+  if (path === base) return true;
+  return path.startsWith(base.endsWith("/") ? base : `${base}/`);
 }
 
 export function ServerBackupModal({
@@ -38,10 +47,16 @@ export function ServerBackupModal({
   const [incDocker, setIncDocker] = useState(true);
   const [incDbs, setIncDbs] = useState(true);
   const [incFullRoot, setIncFullRoot] = useState(false);
-  const [customPaths, setCustomPaths] = useState("");
   const [encryptArch, setEncryptArch] = useState(false);
   const [archPw, setArchPw] = useState("");
   const [archPw2, setArchPw2] = useState("");
+
+  // Visual server file tree picker
+  const [treeChildren, setTreeChildren] = useState<Record<string, BackupFsEntry[]>>({});
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(["/"]));
+  const [loadingDirs, setLoadingDirs] = useState<Set<string>>(() => new Set());
+  const [customPaths, setCustomPaths] = useState<string[]>([]);
+  const [fileSizes, setFileSizes] = useState<Record<string, number>>({});
 
   // Restore options
   const [restoreFile, setRestoreFile] = useState<string | null>(null);
@@ -55,6 +70,36 @@ export function ServerBackupModal({
   const [event, setEvent] = useState<BackupEvent | null>(null);
   const [warnMsg, setWarnMsg] = useState("");
 
+  const loadTreeDir = useCallback(
+    async (dirPath: string, passwordOverride?: string | null) => {
+      setLoadingDirs((prev) => new Set(prev).add(dirPath));
+      try {
+        const items = await api.serverBackupListDir(
+          server.id,
+          dirPath,
+          passwordOverride !== undefined ? passwordOverride : pw || null
+        );
+        setTreeChildren((prev) => ({ ...prev, [dirPath]: items }));
+        setFileSizes((prev) => {
+          const next = { ...prev };
+          for (const it of items) {
+            if (!it.is_dir) next[it.path] = it.size;
+          }
+          return next;
+        });
+      } catch (e) {
+        toast(errMsg(e), "error");
+      } finally {
+        setLoadingDirs((prev) => {
+          const next = new Set(prev);
+          next.delete(dirPath);
+          return next;
+        });
+      }
+    },
+    [server.id, pw]
+  );
+
   const runInspect = async (password: string | null = null) => {
     setInspecting(true);
     setErr("");
@@ -63,6 +108,8 @@ export function ServerBackupModal({
       const info = await api.serverBackupInspect(server.id, password);
       setInspect(info);
       if (password) setPw(password);
+      // Автоматически загружаем корневую папку сервера для визуального выбора
+      loadTreeDir("/", password);
     } catch (e) {
       const m = errMsg(e);
       if (m === "NEED_PASSWORD" || m.startsWith("AUTH_FAILED")) {
@@ -80,6 +127,52 @@ export function ServerBackupModal({
     runInspect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [server.id]);
+
+  // Активные папки по умолчанию (от выбранных категорий)
+  const defaultActiveDirs = useMemo(() => {
+    if (incFullRoot) return ["/"];
+    const dirs: string[] = [];
+    if (incData) dirs.push(...DEFAULT_DATA_DIRS);
+    if (incConfigs) dirs.push(...DEFAULT_CONFIG_DIRS);
+    if (incDocker) dirs.push(...DEFAULT_DOCKER_DIRS);
+    return dirs;
+  }, [incFullRoot, incData, incConfigs, incDocker]);
+
+  const isDefaultExact = useCallback(
+    (path: string) => !incFullRoot && defaultActiveDirs.includes(path),
+    [incFullRoot, defaultActiveDirs]
+  );
+
+  const isCoveredByDefault = useCallback(
+    (path: string) => defaultActiveDirs.some((d) => (d === "/" ? true : isUnder(path, d))),
+    [defaultActiveDirs]
+  );
+
+  const isCoveredByCustomParent = useCallback(
+    (path: string) => customPaths.some((p) => p !== path && isUnder(path, p)),
+    [customPaths]
+  );
+
+  const toggleExpand = (path: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) {
+        next.delete(path);
+      } else {
+        next.add(path);
+        if (!treeChildren[path]) loadTreeDir(path);
+      }
+      return next;
+    });
+  };
+
+  const toggleCustomPath = (path: string) => {
+    setCustomPaths((prev) => {
+      if (prev.includes(path)) return prev.filter((p) => p !== path);
+      // Если выбираем папку, убираем уже выбранные дочерние пути внутри неё
+      return [...prev.filter((p) => !isUnder(p, path)), path];
+    });
+  };
 
   const applyPreset = (p: "rec" | "cfg" | "full") => {
     if (p === "rec") {
@@ -122,8 +215,11 @@ export function ServerBackupModal({
     if (incData) sum += inspect.data_bytes;
     if (incConfigs) sum += inspect.configs_bytes;
     if (incDocker) sum += inspect.docker_bytes;
+    for (const p of customPaths) {
+      if (!isCoveredByDefault(p) && fileSizes[p]) sum += fileSizes[p];
+    }
     return sum;
-  }, [inspect, incFullRoot, incData, incConfigs, incDocker]);
+  }, [inspect, incFullRoot, incData, incConfigs, incDocker, customPaths, isCoveredByDefault, fileSizes]);
 
   const doCreate = async () => {
     setErr("");
@@ -164,10 +260,7 @@ export function ServerBackupModal({
           include_docker: incDocker,
           include_databases: incDbs,
           include_full_root: incFullRoot,
-          custom_paths: customPaths
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean),
+          custom_paths: customPaths,
         },
         localPath,
         encryptArch ? archPw : null,
@@ -239,13 +332,95 @@ export function ServerBackupModal({
     }
   };
 
+  const renderTree = (parentPath: string, depth: number) => {
+    const items = treeChildren[parentPath];
+    if (!items) {
+      if (loadingDirs.has(parentPath)) {
+        return (
+          <div className="sb-tree-msg dim small" style={{ paddingLeft: 14 + depth * 18 }}>
+            {t.sbTreeLoading}
+          </div>
+        );
+      }
+      return null;
+    }
+    if (items.length === 0) {
+      return (
+        <div className="sb-tree-msg dim small" style={{ paddingLeft: 14 + depth * 18 }}>
+          {t.sbTreeEmpty}
+        </div>
+      );
+    }
+    return items.map((entry) => {
+      const isExp = expanded.has(entry.path);
+      const isDefExact = isDefaultExact(entry.path);
+      const coveredDef = isCoveredByDefault(entry.path);
+      const coveredCustom = isCoveredByCustomParent(entry.path);
+      const isCustom = customPaths.includes(entry.path);
+      const checked = coveredDef || coveredCustom || isCustom;
+      const disabled = busy || coveredDef || coveredCustom;
+
+      return (
+        <div key={entry.path}>
+          <div
+            className={`sb-tree-row ${checked ? "is-checked" : ""}`}
+            style={{ paddingLeft: 8 + depth * 18 }}
+          >
+            {entry.is_dir ? (
+              <button
+                type="button"
+                className="sb-tree-exp"
+                onClick={() => toggleExpand(entry.path)}
+              >
+                {loadingDirs.has(entry.path) ? "…" : isExp ? "▾" : "▸"}
+              </button>
+            ) : (
+              <span className="sb-tree-exp" />
+            )}
+            <label className="sb-tree-lbl">
+              <input
+                type="checkbox"
+                checked={checked}
+                disabled={disabled}
+                onChange={() => toggleCustomPath(entry.path)}
+              />
+              <span className={`sb-tree-ico ${entry.is_dir ? "dir-ico" : "file-ico"}`}>
+                {entry.is_dir ? <IconFolder size={14} /> : <IconFile size={13} />}
+              </span>
+              <span
+                className="sb-tree-name"
+                title={entry.path}
+                onClick={(e) => {
+                  if (entry.is_dir && disabled) {
+                    e.preventDefault();
+                    toggleExpand(entry.path);
+                  }
+                }}
+              >
+                {entry.name}
+              </span>
+            </label>
+            {isDefExact && <span className="sb-def-tag">{t.sbDefaultTag}</span>}
+            {!entry.is_dir && <span className="dim small mono">{formatBytes(entry.size)}</span>}
+          </div>
+          {entry.is_dir && isExp && renderTree(entry.path, depth + 1)}
+        </div>
+      );
+    });
+  };
+
+  const extraSelected = useMemo(
+    () => customPaths.filter((p) => !isCoveredByDefault(p)),
+    [customPaths, isCoveredByDefault]
+  );
+
   const pct =
     event && event.total > 0 ? Math.min(100, Math.round((event.transferred / event.total) * 100)) : 0;
 
   return (
     <Modal
       title={t.sbTitle(titleName)}
-      width={560}
+      width={660}
       onClose={busy ? () => {} : onClose}
       footer={
         <>
@@ -258,7 +433,13 @@ export function ServerBackupModal({
               disabled={
                 busy ||
                 needPw ||
-                (!incFullRoot && !incData && !incConfigs && !incPackages && !incDocker && !incDbs && !customPaths.trim())
+                (!incFullRoot &&
+                  !incData &&
+                  !incConfigs &&
+                  !incPackages &&
+                  !incDocker &&
+                  !incDbs &&
+                  extraSelected.length === 0)
               }
               onClick={doCreate}
             >
@@ -277,10 +458,20 @@ export function ServerBackupModal({
       }
     >
       <div className="seg">
-        <button type="button" className={tab === "create" ? "active" : ""} disabled={busy} onClick={() => setTab("create")}>
+        <button
+          type="button"
+          className={tab === "create" ? "active" : ""}
+          disabled={busy}
+          onClick={() => setTab("create")}
+        >
           {t.sbTabCreate}
         </button>
-        <button type="button" className={tab === "restore" ? "active" : ""} disabled={busy} onClick={() => setTab("restore")}>
+        <button
+          type="button"
+          className={tab === "restore" ? "active" : ""}
+          disabled={busy}
+          onClick={() => setTab("restore")}
+        >
           {t.sbTabRestore}
         </button>
       </div>
@@ -333,57 +524,136 @@ export function ServerBackupModal({
       {tab === "create" ? (
         <div className="sb-opts">
           <div className="seg seg-sm">
-            <button type="button" className={activePreset === "rec" ? "active" : ""} disabled={busy} onClick={() => applyPreset("rec")}>
+            <button
+              type="button"
+              className={activePreset === "rec" ? "active" : ""}
+              disabled={busy}
+              onClick={() => applyPreset("rec")}
+            >
               {t.sbPresetRec}
             </button>
-            <button type="button" className={activePreset === "cfg" ? "active" : ""} disabled={busy} onClick={() => applyPreset("cfg")}>
+            <button
+              type="button"
+              className={activePreset === "cfg" ? "active" : ""}
+              disabled={busy}
+              onClick={() => applyPreset("cfg")}
+            >
               {t.sbPresetCfg}
             </button>
-            <button type="button" className={activePreset === "full" ? "active" : ""} disabled={busy} onClick={() => applyPreset("full")}>
+            <button
+              type="button"
+              className={activePreset === "full" ? "active" : ""}
+              disabled={busy}
+              onClick={() => applyPreset("full")}
+            >
               {t.sbPresetFull}
             </button>
           </div>
           <label className="check">
-            <input type="checkbox" checked={incData} onChange={(e) => setIncData(e.target.checked)} disabled={busy || incFullRoot} />
+            <input
+              type="checkbox"
+              checked={incData}
+              onChange={(e) => setIncData(e.target.checked)}
+              disabled={busy || incFullRoot}
+            />
             <span className="grow">{t.sbOptData}</span>
-            {inspect && !incFullRoot && <span className="dim small mono">~{formatBytes(inspect.data_bytes)}</span>}
+            {inspect && !incFullRoot && (
+              <span className="dim small mono">~{formatBytes(inspect.data_bytes)}</span>
+            )}
           </label>
           <label className="check">
-            <input type="checkbox" checked={incConfigs} onChange={(e) => setIncConfigs(e.target.checked)} disabled={busy || incFullRoot} />
+            <input
+              type="checkbox"
+              checked={incConfigs}
+              onChange={(e) => setIncConfigs(e.target.checked)}
+              disabled={busy || incFullRoot}
+            />
             <span className="grow">{t.sbOptConfigs}</span>
-            {inspect && !incFullRoot && <span className="dim small mono">~{formatBytes(inspect.configs_bytes)}</span>}
+            {inspect && !incFullRoot && (
+              <span className="dim small mono">~{formatBytes(inspect.configs_bytes)}</span>
+            )}
           </label>
           <label className="check">
-            <input type="checkbox" checked={incPackages} onChange={(e) => setIncPackages(e.target.checked)} disabled={busy} />
+            <input
+              type="checkbox"
+              checked={incPackages}
+              onChange={(e) => setIncPackages(e.target.checked)}
+              disabled={busy}
+            />
             <span>{t.sbOptPackages}</span>
           </label>
           <label className="check">
-            <input type="checkbox" checked={incDocker} onChange={(e) => setIncDocker(e.target.checked)} disabled={busy} />
+            <input
+              type="checkbox"
+              checked={incDocker}
+              onChange={(e) => setIncDocker(e.target.checked)}
+              disabled={busy}
+            />
             <span className="grow">{t.sbOptDocker}</span>
             {inspect && !incFullRoot && inspect.docker_bytes > 0 && (
               <span className="dim small mono">~{formatBytes(inspect.docker_bytes)}</span>
             )}
           </label>
           <label className="check">
-            <input type="checkbox" checked={incDbs} onChange={(e) => setIncDbs(e.target.checked)} disabled={busy} />
+            <input
+              type="checkbox"
+              checked={incDbs}
+              onChange={(e) => setIncDbs(e.target.checked)}
+              disabled={busy}
+            />
             <span>{t.sbOptDbs}</span>
           </label>
           <label className="check">
-            <input type="checkbox" checked={incFullRoot} onChange={(e) => setIncFullRoot(e.target.checked)} disabled={busy} />
+            <input
+              type="checkbox"
+              checked={incFullRoot}
+              onChange={(e) => setIncFullRoot(e.target.checked)}
+              disabled={busy}
+            />
             <span className="grow">{t.sbOptFullRoot}</span>
-            {inspect && <span className="dim small mono">~{formatBytes(inspect.full_root_bytes)}</span>}
+            {inspect && (
+              <span className="dim small mono">~{formatBytes(inspect.full_root_bytes)}</span>
+            )}
           </label>
           {incFullRoot && <div className="sb-warn">{t.sbFullRootWarn}</div>}
-          <label className="field">
-            <span>{t.sbCustomPaths}</span>
-            <input
-              className="input mono"
-              placeholder={t.sbCustomPh}
-              value={customPaths}
-              onChange={(e) => setCustomPaths(e.target.value)}
-              disabled={busy || incFullRoot}
-            />
-          </label>
+
+          {/* Visual server folder/file tree picker */}
+          <div className="sb-tree-wrap">
+            <div className="sb-tree-head">
+              <span>{t.sbCustomPaths}</span>
+              {!treeChildren["/"] && inspect && (
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => loadTreeDir("/")}
+                  disabled={loadingDirs.has("/")}
+                >
+                  {t.sbTreeLoadBtn}
+                </button>
+              )}
+              {extraSelected.length > 0 && (
+                <span className="chip chip-tag">{t.sbTreeAdded(extraSelected.length)}</span>
+              )}
+            </div>
+            <div className="sb-tree">{renderTree("/", 0)}</div>
+            {extraSelected.length > 0 && (
+              <div className="sb-sel-chips">
+                {extraSelected.map((p) => (
+                  <span key={p} className="chip chip-tag sb-sel-chip">
+                    <span className="mono">{p}</span>
+                    <button
+                      type="button"
+                      className="sb-chip-x"
+                      onClick={() => setCustomPaths((prev) => prev.filter((x) => x !== p))}
+                    >
+                      <IconX size={11} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
           <label className="check">
             <input
               type="checkbox"
@@ -418,10 +688,18 @@ export function ServerBackupModal({
         <div className="sb-opts">
           <div className="sb-warn">{t.sbRestoreWarn}</div>
           <div className="row" style={{ alignItems: "center" }}>
-            <button type="button" className="btn btn-secondary" onClick={pickArchive} disabled={busy}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={pickArchive}
+              disabled={busy}
+            >
               <IconUpload size={14} /> {t.sbPickArchive}
             </button>
-            <span className="dim small mono grow" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            <span
+              className="dim small mono grow"
+              style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            >
               {restoreFile ? restoreFile.split(/[\\/]/).pop() : t.sbNoArchive}
             </span>
           </div>

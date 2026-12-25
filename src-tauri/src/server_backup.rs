@@ -130,6 +130,14 @@ pub struct BackupEvent {
 }
 
 #[derive(Clone, Debug, Serialize)]
+pub struct BackupFsEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct ServerInspectInfo {
     pub os_pretty: String,
     pub os_id: String,
@@ -243,6 +251,67 @@ fn emit(ch: &Channel<BackupEvent>, phase: &str, message: impl Into<String>, tran
         transferred,
         total,
     });
+}
+
+pub async fn list_dir(
+    server: Server,
+    expected_fp: Option<String>,
+    password_override: Option<String>,
+    path: String,
+) -> Result<(Vec<BackupFsEntry>, Option<String>), String> {
+    let (handle, new_fp) =
+        open_authenticated_handle(&server, expected_fp, password_override).await?;
+    let sftp = open_sftp(&handle).await?;
+    let target = if path.trim().is_empty() { "/" } else { path.trim() };
+    let canon = sftp
+        .canonicalize(target)
+        .await
+        .map_err(|e| format!("Не удалось открыть папку: {e}"))?;
+
+    let dir = sftp
+        .read_dir(&canon)
+        .await
+        .map_err(|e| format!("Не удалось прочитать содержимое: {e}"))?;
+
+    let mut entries = Vec::new();
+    for entry in dir {
+        let name = entry.file_name();
+        if name == "." || name == ".." {
+            continue;
+        }
+        let full = if canon == "/" {
+            format!("/{name}")
+        } else {
+            format!("{}/{}", canon.trim_end_matches('/'), name)
+        };
+        if SYSTEM_EXCLUDES.iter().any(|ex| *ex == full) {
+            continue;
+        }
+        let meta = entry.metadata();
+        let is_dir = if meta.is_symlink() {
+            sftp.metadata(&full).await.map(|m| m.is_dir()).unwrap_or(false)
+        } else {
+            meta.is_dir()
+        };
+        let size = if is_dir { 0 } else { meta.size.unwrap_or(0) };
+        entries.push(BackupFsEntry {
+            name,
+            path: full,
+            is_dir,
+            size,
+        });
+    }
+
+    let _ = sftp.close().await;
+    let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
+
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+
+    Ok((entries, new_fp))
 }
 
 pub async fn inspect(
@@ -527,26 +596,40 @@ wc -c < {archive}
                     }
                 }
             }
-            let quoted_candidates = candidates
-                .iter()
-                .map(|p| sh_quote(p))
-                .collect::<Vec<_>>()
-                .join(" ");
+            let mut list_content = String::new();
+            for p in &candidates {
+                if let Some(rel) = p.strip_prefix('/') {
+                    if !rel.is_empty() {
+                        list_content.push_str(rel);
+                        list_content.push('\n');
+                    }
+                }
+            }
+            let quoted_list = sh_quote(&list_content);
             format!(
                 r#"
-PATHS=""
-for p in {quoted_candidates}; do
-  if [ -e "$p" ]; then
-    PATHS="$PATHS $p"
+LIST_FILE="{stage}/meta/paths-raw.txt"
+FINAL_LIST="{stage}/meta/paths.txt"
+printf '%s' {quoted_list} > "$LIST_FILE"
+: > "$FINAL_LIST"
+while IFS= read -r rel; do
+  if [ -n "$rel" ] && [ -e "/$rel" ]; then
+    printf '%s\n' "$rel" >> "$FINAL_LIST"
   fi
-done
-tar -czf {archive} \
-  --ignore-failed-read \
-  --exclude='*/node_modules' \
-  --exclude='*/.cache' \
-  --exclude='*/__pycache__' \
-  -C {stage} meta db docker \
-  -C / $(echo $PATHS | sed 's| /| |g; s|^/||') 2>/tmp/vapernal-tar-{id}.err
+done < "$LIST_FILE"
+if [ -s "$FINAL_LIST" ]; then
+  tar -czf {archive} \
+    --ignore-failed-read \
+    --exclude='*/node_modules' \
+    --exclude='*/.cache' \
+    --exclude='*/__pycache__' \
+    -C {stage} meta db docker \
+    -C / -T "$FINAL_LIST" 2>/tmp/vapernal-tar-{id}.err
+else
+  tar -czf {archive} \
+    --ignore-failed-read \
+    -C {stage} meta db docker 2>/tmp/vapernal-tar-{id}.err
+fi
 RC=$?
 if [ $RC -gt 1 ]; then
   cat /tmp/vapernal-tar-{id}.err >&2
