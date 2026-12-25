@@ -20,7 +20,10 @@ Ready-to-use installers for Windows (x64) are available in **[Releases](https://
 ![Servers list in table view](main%20windows%20list.jpeg)
 
 ### Dual-pane SFTP manager
-![Vapernal SFTP manager](sftp%20window.png)
+![Vapernal SFTP manager](sftp%20window.jpg)
+
+### SSH terminal
+![Vapernal SSH terminal](terminal%20windows.jpg)
 
 ## Features
 

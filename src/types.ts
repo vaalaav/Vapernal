@@ -45,6 +45,38 @@ export interface TransferProgress {
   total: number;
 }
 
+export interface BackupEvent {
+  phase: string;
+  message: string;
+  transferred: number;
+  total: number;
+}
+
+export interface ServerInspectInfo {
+  os_pretty: string;
+  os_id: string;
+  arch: string;
+  is_root: boolean;
+  has_docker: boolean;
+  has_mysql: boolean;
+  has_postgres: boolean;
+  existing_dirs: string[];
+  data_bytes: number;
+  configs_bytes: number;
+  docker_bytes: number;
+  full_root_bytes: number;
+}
+
+export interface ServerBackupOptions {
+  include_data: boolean;
+  include_configs: boolean;
+  include_packages: boolean;
+  include_docker: boolean;
+  include_databases: boolean;
+  include_full_root: boolean;
+  custom_paths: string[];
+}
+
 export type SshEvent =
   | { event: "data"; data: string }
   | { event: "closed"; reason: string | null };

@@ -20,7 +20,10 @@
 ![Список серверов в виде таблицы](main%20windows%20list.jpeg)
 
 ### Двухпанельный SFTP-менеджер
-![SFTP-менеджер Vapernal](sftp%20window.png)
+![SFTP-менеджер Vapernal](sftp%20window.jpg)
+
+### SSH-терминал
+![SSH-терминал Vapernal](terminal%20windows.jpg)
 
 ## Возможности
 

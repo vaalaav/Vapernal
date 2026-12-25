@@ -2,12 +2,14 @@ mod backup;
 mod crypto;
 mod local_fs;
 mod model;
+mod server_backup;
 mod sftp;
 mod ssh;
 mod vault;
 
 use backup::ImportReport;
 use model::{now, Server, ServerSummary};
+use server_backup::{BackupEvent, ServerBackupOptions, ServerInspectInfo};
 use sftp::{SftpEntry, SftpManager, TransferProgress};
 use ssh::{SshEvent, SshManager};
 use std::path::Path;
@@ -490,6 +492,104 @@ fn local_delete(path: String, is_dir: bool) -> Result<(), String> {
     local_fs::delete(&path, is_dir)
 }
 
+/* ---------------- Server Backup ---------------- */
+
+fn load_server_and_fp(state: &State<'_, AppState>, server_id: &str) -> Result<(Server, Option<String>), String> {
+    let v = state.vault.lock().map_err(|_| "Внутренняя ошибка".to_string())?;
+    let data = v.data()?;
+    let srv = data
+        .servers
+        .iter()
+        .find(|s| s.id == server_id)
+        .cloned()
+        .ok_or_else(|| "Сервер не найден".to_string())?;
+    let fp = data.known_hosts.get(&srv.host_key_id()).cloned();
+    Ok((srv, fp))
+}
+
+fn save_tofu_fp(state: &State<'_, AppState>, host_key_id: String, new_fp: Option<String>) {
+    if let Some(fp) = new_fp {
+        if let Ok(mut v) = state.vault.lock() {
+            if let Ok(data) = v.data_mut() {
+                data.known_hosts.insert(host_key_id, fp);
+                let _ = v.save();
+            }
+        }
+    }
+}
+
+#[tauri::command]
+async fn server_backup_inspect(
+    state: State<'_, AppState>,
+    server_id: String,
+    password: Option<String>,
+) -> Result<ServerInspectInfo, String> {
+    let (srv, fp) = load_server_and_fp(&state, &server_id)?;
+    let key_id = srv.host_key_id();
+    let (info, new_fp) = server_backup::inspect(srv, fp, password).await?;
+    save_tofu_fp(&state, key_id, new_fp);
+    Ok(info)
+}
+
+#[tauri::command]
+fn server_backup_is_encrypted(local_path: String) -> Result<bool, String> {
+    server_backup::is_encrypted_file(&local_path)
+}
+
+#[tauri::command]
+async fn server_backup_create(
+    state: State<'_, AppState>,
+    server_id: String,
+    options: ServerBackupOptions,
+    local_path: String,
+    archive_password: Option<String>,
+    password: Option<String>,
+    on_event: Channel<BackupEvent>,
+) -> Result<(), String> {
+    let (srv, fp) = load_server_and_fp(&state, &server_id)?;
+    let key_id = srv.host_key_id();
+    let new_fp = server_backup::create_backup(
+        srv,
+        fp,
+        password,
+        options,
+        local_path,
+        archive_password,
+        on_event,
+    )
+    .await?;
+    save_tofu_fp(&state, key_id, new_fp);
+    Ok(())
+}
+
+#[tauri::command]
+async fn server_backup_restore(
+    state: State<'_, AppState>,
+    server_id: String,
+    local_path: String,
+    archive_password: Option<String>,
+    restore_databases: bool,
+    install_packages: bool,
+    password: Option<String>,
+    on_event: Channel<BackupEvent>,
+) -> Result<(), String> {
+    let (srv, fp) = load_server_and_fp(&state, &server_id)?;
+    let key_id = srv.host_key_id();
+    let new_fp = server_backup::restore_backup(
+        srv,
+        fp,
+        password,
+        local_path,
+        archive_password,
+        restore_databases,
+        install_packages,
+        on_event,
+    )
+    .await?;
+    save_tofu_fp(&state, key_id, new_fp);
+    Ok(())
+}
+
 /* ---------------- Entry ---------------- */
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -547,6 +647,10 @@ pub fn run() {
             local_mkdir,
             local_rename,
             local_delete,
+            server_backup_inspect,
+            server_backup_is_encrypted,
+            server_backup_create,
+            server_backup_restore,
         ])
         .run(tauri::generate_context!())
         .expect("ошибка запуска Vapernal");

@@ -44,9 +44,8 @@ export function SettingsView({ onImported, serverCount }: { onImported: () => vo
   };
 
   return (
-    <div className="settings">
-      <h1 className="page-title">{t.settingsTitle}</h1>
-
+    <div className="settings-scroll">
+      <div className="settings">
       <div className="panel">
         <div className="panel-head">
           <IconEye size={18} />
@@ -137,11 +136,7 @@ export function SettingsView({ onImported, serverCount }: { onImported: () => vo
         <Logo size={36} />
         <div>
           <h3>Vapernal {pkg.version}</h3>
-          <p>
-            {t.aboutDesc1}
-            <code>Ctrl+→</code>
-            {t.aboutDesc2}
-          </p>
+          <p>{t.aboutDesc}</p>
         </div>
       </div>
 
@@ -156,6 +151,7 @@ export function SettingsView({ onImported, serverCount }: { onImported: () => vo
           }}
         />
       )}
+      </div>
     </div>
   );
 }

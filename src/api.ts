@@ -1,7 +1,10 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
 import type {
+  BackupEvent,
   ImportReport,
   Server,
+  ServerBackupOptions,
+  ServerInspectInfo,
   ServerSummary,
   SftpEntry,
   SshEvent,
@@ -79,6 +82,45 @@ export const api = {
   localRename: (oldPath: string, newPath: string) =>
     invoke<void>("local_rename", { oldPath, newPath }),
   localDelete: (path: string, isDir: boolean) => invoke<void>("local_delete", { path, isDir }),
+
+  serverBackupInspect: (serverId: string, password: string | null = null) =>
+    invoke<ServerInspectInfo>("server_backup_inspect", { serverId, password }),
+  serverBackupIsEncrypted: (localPath: string) =>
+    invoke<boolean>("server_backup_is_encrypted", { localPath }),
+  serverBackupCreate: (
+    serverId: string,
+    options: ServerBackupOptions,
+    localPath: string,
+    archivePassword: string | null,
+    password: string | null,
+    onEvent: Channel<BackupEvent>
+  ) =>
+    invoke<void>("server_backup_create", {
+      serverId,
+      options,
+      localPath,
+      archivePassword,
+      password,
+      onEvent,
+    }),
+  serverBackupRestore: (
+    serverId: string,
+    localPath: string,
+    archivePassword: string | null,
+    restoreDatabases: boolean,
+    installPackages: boolean,
+    password: string | null,
+    onEvent: Channel<BackupEvent>
+  ) =>
+    invoke<void>("server_backup_restore", {
+      serverId,
+      localPath,
+      archivePassword,
+      restoreDatabases,
+      installPackages,
+      password,
+      onEvent,
+    }),
 };
 
 export function errMsg(e: unknown): string {

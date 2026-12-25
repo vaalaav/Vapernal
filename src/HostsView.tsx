@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { countryName } from "./countries";
 import { CountrySelect } from "./CountrySelect";
 import { useI18n, type Dict, type Lang } from "./i18n";
 import {
+  IconArchive,
   IconCloud,
   IconColumns,
   IconCopy,
@@ -191,15 +192,21 @@ function sortServers(list: ServerSummary[], key: SortKey, dirS: "asc" | "desc", 
 
 export function HostsView({
   servers,
+  navLeft,
+  navRight,
   onConnect,
   onSftp,
+  onBackup,
   onEdit,
   onNew,
   onDuplicate,
 }: {
   servers: ServerSummary[];
+  navLeft?: ReactNode;
+  navRight?: ReactNode;
   onConnect: (id: string) => void;
   onSftp: (id: string) => void;
+  onBackup: (s: ServerSummary) => void;
   onEdit: (id: string) => void;
   onNew: () => void;
   onDuplicate: (id: string) => void;
@@ -372,6 +379,7 @@ export function HostsView({
   return (
     <div className="hosts">
       <div className="hosts-toolbar">
+        {navLeft}
         <div className="search">
           <IconSearch size={15} />
           <input
@@ -388,6 +396,7 @@ export function HostsView({
         <button className="btn btn-primary" onClick={onNew}>
           <IconPlus size={16} /> {t.newServer}
         </button>
+        {navRight}
       </div>
 
       <div className="hosts-filters">
@@ -581,6 +590,7 @@ export function HostsView({
                       s={s}
                       onConnect={() => onConnect(s.id)}
                       onSftp={() => onSftp(s.id)}
+                      onBackup={() => onBackup(s)}
                       onEdit={() => onEdit(s.id)}
                       onDuplicate={() => onDuplicate(s.id)}
                     />
@@ -622,6 +632,7 @@ export function HostsView({
                           widths={widths}
                           onConnect={() => onConnect(s.id)}
                           onSftp={() => onSftp(s.id)}
+                          onBackup={() => onBackup(s)}
                           onEdit={() => onEdit(s.id)}
                           onDuplicate={() => onDuplicate(s.id)}
                         />
@@ -642,12 +653,14 @@ function HostCard({
   s,
   onConnect,
   onSftp,
+  onBackup,
   onEdit,
   onDuplicate,
 }: {
   s: ServerSummary;
   onConnect: () => void;
   onSftp: () => void;
+  onBackup: () => void;
   onEdit: () => void;
   onDuplicate: () => void;
 }) {
@@ -695,6 +708,9 @@ function HostCard({
         <button className="act-btn act-edit" title={t.actEdit} onClick={onEdit}>
           <IconEdit size={13} strokeWidth={2.2} />
         </button>
+        <button className="act-btn act-backup" title={t.actBackup} onClick={onBackup}>
+          <IconArchive size={13} strokeWidth={2.1} />
+        </button>
         <button className="act-btn act-dup" title={t.actDuplicate} onClick={onDuplicate}>
           <IconCopy size={13} strokeWidth={2} />
         </button>
@@ -709,6 +725,7 @@ function HostRow({
   widths,
   onConnect,
   onSftp,
+  onBackup,
   onEdit,
   onDuplicate,
 }: {
@@ -717,6 +734,7 @@ function HostRow({
   widths: Partial<Record<ColId, number>>;
   onConnect: () => void;
   onSftp: () => void;
+  onBackup: () => void;
   onEdit: () => void;
   onDuplicate: () => void;
 }) {
@@ -805,6 +823,9 @@ function HostRow({
               </button>
               <button className="act-btn act-sm act-edit" title={t.actEdit} onClick={onEdit}>
                 <IconEdit size={12} strokeWidth={2.2} />
+              </button>
+              <button className="act-btn act-sm act-backup" title={t.actBackup} onClick={onBackup}>
+                <IconArchive size={12} strokeWidth={2.1} />
               </button>
               <button className="act-btn act-sm act-dup" title={t.actDuplicate} onClick={onDuplicate}>
                 <IconCopy size={12} strokeWidth={2} />

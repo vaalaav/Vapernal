@@ -203,6 +203,12 @@ export const IconColumns = (p: P) => (
     <path d="M12 4v16" />
   </svg>
 );
+export const IconArchive = (p: P) => (
+  <svg {...base(p)}>
+    <rect x="3" y="4" width="18" height="5" rx="1.5" />
+    <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4" />
+  </svg>
+);
 
 export const Logo = ({ size = 22 }: { size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 64 64" fill="none">

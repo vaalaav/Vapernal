@@ -1,6 +1,6 @@
 [package]
 name = "vapernal"
-version = "0.1.12"
+version = "0.1.18"
 description = "Vapernal — SSH client"
 authors = ["Valentine"]
 edition = "2021"

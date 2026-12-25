@@ -3,8 +3,9 @@ import { api, errMsg } from "./api";
 import { HostEditor } from "./HostEditor";
 import { HostsView } from "./HostsView";
 import { useI18n } from "./i18n";
-import { IconLock, IconServer, IconSettings } from "./icons";
+import { IconHome, IconLock, IconSettings } from "./icons";
 import { LockScreen } from "./LockScreen";
+import { ServerBackupModal } from "./ServerBackupModal";
 import { SettingsView } from "./SettingsView";
 import { SftpTab } from "./SftpTab";
 import { TerminalTab } from "./TerminalTab";
@@ -51,6 +52,7 @@ function Main({ onLocked }: { onLocked: () => void }) {
   const [tabs, setTabs] = useState<SessionTab[]>([]);
   const [active, setActive] = useState<string>("home");
   const [editor, setEditor] = useState<{ id: string | null } | null>(null);
+  const [backupSrv, setBackupSrv] = useState<ServerSummary | null>(null);
   const [confirmLock, setConfirmLock] = useState(false);
 
   const reload = useCallback(() => {
@@ -141,43 +143,69 @@ function Main({ onLocked }: { onLocked: () => void }) {
     return () => window.removeEventListener("keydown", h);
   });
 
+  const navLeft = (
+    <>
+      <button
+        type="button"
+        className={`nav-ico ${page === "hosts" ? "active" : ""}`}
+        onClick={() => setPage("hosts")}
+        title={t.navServers}
+      >
+        <IconHome size={17} />
+      </button>
+      <button
+        type="button"
+        className={`nav-ico ${page === "settings" ? "active" : ""}`}
+        onClick={() => setPage("settings")}
+        title={t.navSettings}
+      >
+        <IconSettings size={17} />
+      </button>
+      <div className="tb-sep" />
+    </>
+  );
+
+  const navRight = (
+    <>
+      <div className="tb-sep" />
+      <button
+        type="button"
+        className="nav-ico lock-ico"
+        onClick={() => (tabs.length ? setConfirmLock(true) : doLock())}
+        title={t.lockTitle}
+      >
+        <IconLock size={17} />
+      </button>
+    </>
+  );
+
   return (
     <>
       <TitleBar tabs={tabs} activeId={active} onSelect={setActive} onCloseTab={closeTab} showHome />
       <div className="body">
         <div className="home" style={{ display: active === "home" ? "flex" : "none" }}>
-          <nav className="sidebar">
-            <button className={`nav ${page === "hosts" ? "active" : ""}`} onClick={() => setPage("hosts")}>
-              <IconServer size={18} />
-              <span>{t.navServers}</span>
-              <span className="nav-count">{servers.length}</span>
-            </button>
-            <button className={`nav ${page === "settings" ? "active" : ""}`} onClick={() => setPage("settings")}>
-              <IconSettings size={18} />
-              <span>{t.navSettings}</span>
-            </button>
-            <div className="grow" />
-            <button
-              className="nav"
-              onClick={() => (tabs.length ? setConfirmLock(true) : doLock())}
-              title={t.lockTitle}
-            >
-              <IconLock size={18} />
-              <span>{t.navLock}</span>
-            </button>
-          </nav>
           <main className="content">
             {page === "hosts" ? (
               <HostsView
                 servers={servers}
+                navLeft={navLeft}
+                navRight={navRight}
                 onConnect={connect}
                 onSftp={openSftp}
+                onBackup={setBackupSrv}
                 onEdit={(id) => setEditor({ id })}
                 onNew={() => setEditor({ id: null })}
                 onDuplicate={duplicate}
               />
             ) : (
-              <SettingsView onImported={reload} serverCount={servers.length} />
+              <>
+                <div className="hosts-toolbar settings-topbar">
+                  {navLeft}
+                  <div className="topbar-title grow">{t.settingsTitle}</div>
+                  {navRight}
+                </div>
+                <SettingsView onImported={reload} serverCount={servers.length} />
+              </>
             )}
           </main>
         </div>
@@ -230,6 +258,10 @@ function Main({ onLocked }: { onLocked: () => void }) {
             reload();
           }}
         />
+      )}
+
+      {backupSrv && (
+        <ServerBackupModal server={backupSrv} onClose={() => setBackupSrv(null)} />
       )}
 
       {confirmLock && (
